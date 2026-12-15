@@ -11,6 +11,7 @@ func NewRouter(
 	pinger DBPinger,
 	authHandler *AuthHandler,
 	profileHandler *ProfileHandler,
+	srsHandler *SRSHandler,
 	jwtSecret string,
 ) http.Handler {
 	r := chi.NewRouter()
@@ -25,13 +26,21 @@ func NewRouter(
 			v1.Post("/auth/refresh", authHandler.Refresh)
 			v1.Post("/auth/logout", authHandler.Logout)
 		}
-		if profileHandler != nil {
-			v1.Group(func(protected chi.Router) {
-				protected.Use(RequireAuth(jwtSecret))
+		if srsHandler != nil {
+			v1.Get("/vocab", srsHandler.ListVocab)
+		}
+		v1.Group(func(protected chi.Router) {
+			protected.Use(RequireAuth(jwtSecret))
+			if profileHandler != nil {
 				protected.Get("/profile", profileHandler.Get)
 				protected.Patch("/profile", profileHandler.Update)
-			})
-		}
+			}
+			if srsHandler != nil {
+				protected.Post("/vocab", srsHandler.CreateVocab)
+				protected.Get("/srs/due", srsHandler.ListDue)
+				protected.Post("/srs/sync", srsHandler.Sync)
+			}
+		})
 	})
 	return r
 }

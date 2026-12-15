@@ -32,3 +32,11 @@ Status dokumen: In Progress (T1 & T2 endpoints). Sumber kebenaran kontrak berada
   - Body: `{"display_name","target_topik_level","preferred_language","avatar_config"}`
   - `preferred_language`: `"id"` | `"en"` | `"ko"`
   - `avatar_config.preset`: `"default"` | `"preset_01"` | `"preset_02"` | `"preset_03"`
+
+## Vocabulary & SRS Offline-First
+- `GET /v1/vocab?topik_level=1` → `200 {"items":[...]}`
+- `POST /v1/vocab` (Bearer JWT) → `201 VocabItem` (membuat kartu SRS awal untuk pengguna)
+- `GET /v1/srs/due` (Bearer JWT) → `200 {"cards":[...]}`
+- `POST /v1/srs/sync` (Bearer JWT)
+  - Body: `{"events":[{"client_event_id","card_id","grade","reviewed_at"}]}`
+  - Aturan konflik: tiap review offline membawa `client_event_id` (UUID); `ON CONFLICT (client_event_id) DO NOTHING` memastikan sinkronisasi ulang aman dan idempoten, dengan urutan pemrosesan mengikuti `reviewed_at`.
