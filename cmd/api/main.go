@@ -56,16 +56,17 @@ func run() error {
 			os.Getenv("AI_MODEL"),
 		)
 	}
-	router := httpapi.NewRouter(
-		pool,
-		httpapi.NewAuthHandler(authService),
-		httpapi.NewProfileHandler(profileService),
-		httpapi.NewSRSHandler(srsService),
-		httpapi.NewTopikHandler(store),
-		httpapi.NewTutorHandler(tutorProvider),
-		httpapi.NewStatsHandler(store),
-		cfg.JWTSecret,
-	)
+	router := httpapi.NewRouterWithDeps(httpapi.RouterDeps{
+		Pinger:         pool,
+		AuthHandler:    httpapi.NewAuthHandler(authService),
+		ProfileHandler: httpapi.NewProfileHandler(profileService),
+		SRSHandler:     httpapi.NewSRSHandler(srsService),
+		TopikHandler:   httpapi.NewTopikHandler(store),
+		TutorHandler:   httpapi.NewTutorHandlerWithSandbox(tutorProvider, store),
+		StatsHandler:   httpapi.NewStatsHandler(store),
+		SocialHandler:  httpapi.NewSocialHandler(store),
+		JWTSecret:      cfg.JWTSecret,
+	})
 
 	server := &http.Server{
 		Addr:         ":" + cfg.Port,

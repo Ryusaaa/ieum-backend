@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -25,15 +26,60 @@ var (
 	ErrUpstreamRejected = errors.New("ai provider returned non-200 status")
 )
 
+type SandboxConfig struct {
+	TargetLevel     int    `json:"target_level"`
+	FocusSkill      string `json:"focus_skill"`
+	TeachingStyle   string `json:"teaching_style"`
+	CorrectionLevel string `json:"correction_level"`
+	CustomPrompt    string `json:"custom_prompt"`
+	UseSandboxMock  bool   `json:"use_sandbox_mock"`
+}
+
+func DefaultSandboxConfig() SandboxConfig {
+	return SandboxConfig{
+		TargetLevel:     1,
+		FocusSkill:      "general",
+		TeachingStyle:   "gentle",
+		CorrectionLevel: "detailed",
+		CustomPrompt:    "",
+		UseSandboxMock:  false,
+	}
+}
+
+func (c SandboxConfig) Normalized() SandboxConfig {
+	out := c
+	if out.TargetLevel < 1 || out.TargetLevel > 6 {
+		out.TargetLevel = 1
+	}
+	switch out.FocusSkill {
+	case "general", "reading", "listening", "writing", "speaking", "grammar":
+	default:
+		out.FocusSkill = "general"
+	}
+	switch out.TeachingStyle {
+	case "gentle", "structured", "exam_coach":
+	default:
+		out.TeachingStyle = "gentle"
+	}
+	switch out.CorrectionLevel {
+	case "light", "detailed":
+	default:
+		out.CorrectionLevel = "detailed"
+	}
+	out.CustomPrompt = strings.TrimSpace(out.CustomPrompt)
+	return out
+}
+
 type ChatTurn struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
 }
 
 type ChatRequest struct {
-	Prompt   string     `json:"prompt"`
-	Language string     `json:"language"`
-	History  []ChatTurn `json:"history,omitempty"`
+	Prompt   string         `json:"prompt"`
+	Language string         `json:"language"`
+	History  []ChatTurn     `json:"history,omitempty"`
+	Sandbox  *SandboxConfig `json:"sandbox,omitempty"`
 }
 
 type Provider interface {
@@ -56,7 +102,7 @@ func (f FakeProvider) StreamReply(ctx context.Context, req ChatRequest) (<-chan 
 		}
 		tokens := f.Tokens
 		if len(tokens) == 0 {
-			tokens = []string{"안녕하세요! ", "이음 ", "AI ", "튜터입니다."}
+			tokens = buildSandboxPreviewTokens(req)
 		}
 		for _, tok := range tokens {
 			select {
@@ -68,6 +114,36 @@ func (f FakeProvider) StreamReply(ctx context.Context, req ChatRequest) (<-chan 
 		}
 	}()
 	return tokensCh, errCh
+}
+
+func buildSandboxPreviewTokens(req ChatRequest) []string {
+	cfg := DefaultSandboxConfig()
+	if req.Sandbox != nil {
+		cfg = req.Sandbox.Normalized()
+	}
+	switch strings.ToLower(strings.TrimSpace(req.Language)) {
+	case "en":
+		return []string{
+			"안녕하세요! ",
+			fmt.Sprintf("Sandbox TOPIK %d (%s/%s): ", cfg.TargetLevel, cfg.FocusSkill, cfg.TeachingStyle),
+			"저는 매일 한국어를 열심히 연습합니다.\n",
+			"Feedback: Keep practicing natural endings and review key particles.",
+		}
+	case "ko":
+		return []string{
+			"안녕하세요! ",
+			fmt.Sprintf("TOPIK %d급 (%s/%s) 맞춤 연습입니다. ", cfg.TargetLevel, cfg.FocusSkill, cfg.TeachingStyle),
+			"매일 꾸준히 문장을 소리 내어 읽어 보세요.\n",
+			"피드백: 조사 사용과 어미를 자연스럽게 연결해 봅시다.",
+		}
+	default:
+		return []string{
+			"안녕하세요! ",
+			fmt.Sprintf("Sandbox TOPIK %d (%s/%s): ", cfg.TargetLevel, cfg.FocusSkill, cfg.TeachingStyle),
+			"저는 매일 한국어를 꾸준히 공부합니다.\n",
+			"Feedback: Latih pengucapan perlahan dan perhatikan partikel topik/objek.",
+		}
+	}
 }
 
 type AgnesProvider struct {
@@ -92,20 +168,38 @@ func NewAgnesProvider(apiKey string, baseURL string, model string) AgnesProvider
 	}
 }
 
-func buildTutorSystemPrompt(language string) string {
-	switch strings.ToLower(strings.TrimSpace(language)) {
+func buildTutorSystemPrompt(req ChatRequest) string {
+	cfg := DefaultSandboxConfig()
+	if req.Sandbox != nil {
+		cfg = req.Sandbox.Normalized()
+	}
+	personalization := fmt.Sprintf(
+		" Learner target: TOPIK %d. Focus skill: %s. Teaching style: %s. Correction depth: %s.",
+		cfg.TargetLevel,
+		cfg.FocusSkill,
+		cfg.TeachingStyle,
+		cfg.CorrectionLevel,
+	)
+	if cfg.CustomPrompt != "" {
+		personalization += " Custom learner preference: " + cfg.CustomPrompt
+	}
+
+	switch strings.ToLower(strings.TrimSpace(req.Language)) {
 	case "en":
-		return "You are Ieum (이음), a real-time Korean and TOPIK tutor. Reply concisely with natural Korean phrases first, followed by a brief English explanation and a clear 'Feedback:' tip on grammar, vocabulary, or pronunciation."
+		return "You are Ieum (이음), a real-time Korean and TOPIK tutor." + personalization +
+			" Reply concisely with natural Korean phrases first, followed by a brief English explanation and a clear 'Feedback:' tip on grammar, vocabulary, or pronunciation."
 	case "ko":
-		return "당신은 실시간 한국어 및 TOPIK 튜터 이음(이음)입니다. 자연스러운 한국어 예문과 함께 문법·어휘·발음에 대한 간결한 '피드백:'을 제공하세요."
+		return "당신은 실시간 한국어 및 TOPIK 튜터 이음(이음)입니다." + personalization +
+			" 자연스러운 한국어 예문과 함께 문법·어휘·발음에 대한 간결한 '피드백:'을 제공하세요."
 	default:
-		return "Kamu adalah Ieum (이음), tutor bahasa Korea & TOPIK real-time. Jawab ringkas dengan kalimat Korea alami terlebih dahulu, diikuti arti bahasa Indonesia dan poin 'Feedback:' tentang tata bahasa, kosakata, atau pelafalan."
+		return "Kamu adalah Ieum (이음), tutor bahasa Korea & TOPIK real-time." + personalization +
+			" Jawab ringkas dengan kalimat Korea alami terlebih dahulu, diikuti arti bahasa Indonesia dan poin 'Feedback:' tentang tata bahasa, kosakata, atau pelafalan."
 	}
 }
 
 func buildMessages(req ChatRequest) []map[string]string {
 	messages := []map[string]string{
-		{"role": "system", "content": buildTutorSystemPrompt(req.Language)},
+		{"role": "system", "content": buildTutorSystemPrompt(req)},
 	}
 	start := 0
 	if len(req.History) > maxHistoryTurns {
@@ -132,6 +226,17 @@ func (a AgnesProvider) StreamReply(ctx context.Context, req ChatRequest) (<-chan
 			errCh <- ErrEmptyPrompt
 			return
 		}
+		if req.Sandbox != nil && req.Sandbox.UseSandboxMock {
+			for _, tok := range buildSandboxPreviewTokens(req) {
+				select {
+				case <-ctx.Done():
+					errCh <- ctx.Err()
+					return
+				case tokensCh <- tok:
+				}
+			}
+			return
+		}
 		if strings.TrimSpace(a.APIKey) == "" {
 			errCh <- ErrMissingAIKey
 			return
@@ -148,6 +253,7 @@ func (a AgnesProvider) StreamReply(ctx context.Context, req ChatRequest) (<-chan
 		}
 		httpReq.Header.Set("Authorization", "Bearer "+a.APIKey)
 		httpReq.Header.Set("Content-Type", "application/json")
+		httpReq.Header.Set("Accept", "text/event-stream, application/json")
 		resp, err := a.Client.Do(httpReq)
 		if err != nil {
 			errCh <- err
@@ -155,7 +261,15 @@ func (a AgnesProvider) StreamReply(ctx context.Context, req ChatRequest) (<-chan
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			errCh <- ErrUpstreamRejected
+			snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+			errCh <- fmt.Errorf("%w (%d): %s", ErrUpstreamRejected, resp.StatusCode, strings.TrimSpace(string(snippet)))
+			return
+		}
+		ct := strings.ToLower(resp.Header.Get("Content-Type"))
+		if strings.Contains(ct, "application/json") {
+			if err := forwardJSONCompletion(ctx, resp.Body, tokensCh); err != nil {
+				errCh <- err
+			}
 			return
 		}
 		if err := forwardOpenAISSE(ctx, resp.Body, tokensCh); err != nil {
@@ -163,6 +277,35 @@ func (a AgnesProvider) StreamReply(ctx context.Context, req ChatRequest) (<-chan
 		}
 	}()
 	return tokensCh, errCh
+}
+
+func forwardJSONCompletion(ctx context.Context, body io.Reader, tokensCh chan<- string) error {
+	raw, err := io.ReadAll(io.LimitReader(body, 256*1024))
+	if err != nil {
+		return err
+	}
+	var res struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return err
+	}
+	if len(res.Choices) == 0 || res.Choices[0].Message.Content == "" {
+		return errors.New("empty completion response")
+	}
+	content := res.Choices[0].Message.Content
+	for _, word := range strings.SplitAfter(content, " ") {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case tokensCh <- word:
+		}
+	}
+	return nil
 }
 
 func forwardOpenAISSE(ctx context.Context, body io.Reader, tokensCh chan<- string) error {

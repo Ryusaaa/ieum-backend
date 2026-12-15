@@ -5,14 +5,29 @@ import (
 	"testing"
 )
 
-func TestBuildTutorSystemPromptRespectsLanguage(t *testing.T) {
-	if !strings.Contains(buildTutorSystemPrompt("en"), "English") {
-		t.Fatal("expected English prompt for en")
+func TestBuildTutorSystemPromptRespectsLanguageAndSandbox(t *testing.T) {
+	req := ChatRequest{
+		Prompt:   "test",
+		Language: "en",
+		Sandbox: &SandboxConfig{
+			TargetLevel:     3,
+			FocusSkill:      "speaking",
+			TeachingStyle:   "exam_coach",
+			CorrectionLevel: "detailed",
+			CustomPrompt:    "Focus on honorifics",
+		},
 	}
-	if !strings.Contains(buildTutorSystemPrompt("ko"), "피드백") {
+	enPrompt := buildTutorSystemPrompt(req)
+	if !strings.Contains(enPrompt, "English") || !strings.Contains(enPrompt, "TOPIK 3") || !strings.Contains(enPrompt, "Focus on honorifics") {
+		t.Fatalf("unexpected en prompt: %s", enPrompt)
+	}
+
+	req.Language = "ko"
+	if !strings.Contains(buildTutorSystemPrompt(req), "피드백") {
 		t.Fatal("expected Korean prompt for ko")
 	}
-	if !strings.Contains(buildTutorSystemPrompt("id"), "Indonesia") {
+	req.Language = "id"
+	if !strings.Contains(buildTutorSystemPrompt(req), "Indonesia") {
 		t.Fatal("expected Indonesian default prompt for id")
 	}
 }

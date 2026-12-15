@@ -50,11 +50,27 @@ type ProfileStats struct {
 
 type Profile struct {
 	UserID            string       `json:"user_id"`
+	Username          string       `json:"username"`
 	DisplayName       string       `json:"display_name"`
 	TargetTopikLevel  int          `json:"target_topik_level"`
 	PreferredLanguage string       `json:"preferred_language"`
 	AvatarConfig      AvatarConfig `json:"avatar_config"`
 	Stats             ProfileStats `json:"stats"`
+}
+
+func NormalizeUsername(raw string) string {
+	cleaned := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(raw, "@")))
+	var b strings.Builder
+	for _, r := range cleaned {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' {
+			b.WriteRune(r)
+		}
+	}
+	res := b.String()
+	if res == "" {
+		return "learner"
+	}
+	return res
 }
 
 func DefaultAvatarConfig() AvatarConfig {
