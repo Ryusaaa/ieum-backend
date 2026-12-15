@@ -14,6 +14,7 @@ func NewRouter(
 	srsHandler *SRSHandler,
 	topikHandler *TopikHandler,
 	tutorHandler *TutorHandler,
+	statsHandler *StatsHandler,
 	jwtSecret string,
 ) http.Handler {
 	r := chi.NewRouter()
@@ -48,6 +49,9 @@ func NewRouter(
 			}
 			if tutorHandler != nil {
 				protected.Post("/tutor/stream", tutorHandler.Stream)
+			}
+			if statsHandler != nil {
+				protected.Get("/stats/summary", statsHandler.Summary)
 			}
 		})
 	})

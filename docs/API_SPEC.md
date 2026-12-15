@@ -45,3 +45,6 @@ Status dokumen: In Progress (T1 & T2 endpoints). Sumber kebenaran kontrak berada
 - `POST /v1/tutor/stream` (Bearer JWT)
   - Body: `{"prompt":"...","language":"id"}`
   - Response: `text/event-stream`, baris `data: {"token":"..."}` diikuti `data: [DONE]`.
+
+## Study Stats & TOPIK Readiness
+- `GET /v1/stats/summary` (Bearer JWT) → `200 StudySummary` (`level`, `exp`, `streak_days`, `total_cards`, `due_cards`, `mastered_cards`, `topik_attempts`, `avg_topik_score`, `readiness_percent`)

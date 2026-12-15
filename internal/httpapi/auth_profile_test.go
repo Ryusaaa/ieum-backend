@@ -100,7 +100,7 @@ func TestAuthAndProfileLifecycle(t *testing.T) {
 	secret := "unit-test-secret"
 	authSvc := service.NewAuthService(store, secret, 15*time.Minute, 24*time.Hour)
 	profileSvc := service.NewProfileService(store)
-	router := NewRouter(fakePinger{}, NewAuthHandler(authSvc), NewProfileHandler(profileSvc), nil, nil, nil, secret)
+	router := NewRouter(fakePinger{}, NewAuthHandler(authSvc), NewProfileHandler(profileSvc), nil, nil, nil, nil, secret)
 
 	regBody := `{"email":"sari@ieum.test","password":"password123","display_name":"Sari","target_topik_level":2,"preferred_language":"id"}`
 	req := httptest.NewRequest(http.MethodPost, "/v1/auth/register", bytes.NewBufferString(regBody))
