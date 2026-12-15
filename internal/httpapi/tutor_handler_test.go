@@ -15,7 +15,7 @@ import (
 func TestTutorStreamSSEWithFakeProvider(t *testing.T) {
 	secret := "tutor-secret"
 	provider := tutor.FakeProvider{Tokens: []string{"안녕", "하세요"}}
-	router := NewRouter(fakePinger{}, nil, nil, nil, nil, NewTutorHandler(provider), secret)
+	router := NewRouter(fakePinger{}, nil, nil, nil, nil, NewTutorHandler(provider), nil, secret)
 	token, _ := auth.SignAccessToken("user-1", secret, 15*time.Minute, time.Now())
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/tutor/stream", bytes.NewBufferString(`{"prompt":"Apa arti 안녕?"}`))

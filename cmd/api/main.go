@@ -63,6 +63,7 @@ func run() error {
 		httpapi.NewSRSHandler(srsService),
 		httpapi.NewTopikHandler(store),
 		httpapi.NewTutorHandler(tutorProvider),
+		httpapi.NewStatsHandler(store),
 		cfg.JWTSecret,
 	)
 
