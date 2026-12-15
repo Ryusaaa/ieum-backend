@@ -92,11 +92,18 @@ func (s *AuthService) Register(ctx context.Context, in RegisterInput) (AuthResul
 	if err != nil {
 		return AuthResult{}, err
 	}
+	shortID := strings.ReplaceAll(userID, "-", "")
+	if len(shortID) > 4 {
+		shortID = shortID[:4]
+	}
+	baseHandle := domain.NormalizeUsername(strings.Split(email, "@")[0])
+	username := baseHandle + "_" + shortID
 	profile, err := s.store.CreateUserWithProfile(
 		ctx,
 		repository.UserRecord{ID: userID, Email: email, PasswordHash: hash},
 		domain.Profile{
 			UserID:            userID,
+			Username:          username,
 			DisplayName:       strings.TrimSpace(in.DisplayName),
 			TargetTopikLevel:  topik,
 			PreferredLanguage: lang,

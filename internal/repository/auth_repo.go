@@ -64,9 +64,10 @@ func (s *PostgresStore) CreateUserWithProfile(
 
 	_, err = tx.Exec(
 		ctx,
-		`INSERT INTO profiles (user_id, display_name, target_topik_level, preferred_language, avatar_config)
-		 VALUES ($1, $2, $3, $4, $5)`,
+		`INSERT INTO profiles (user_id, username, display_name, target_topik_level, preferred_language, avatar_config)
+		 VALUES ($1, $2, $3, $4, $5, $6)`,
 		profile.UserID,
+		profile.Username,
 		profile.DisplayName,
 		profile.TargetTopikLevel,
 		profile.PreferredLanguage,
@@ -106,7 +107,7 @@ func (s *PostgresStore) GetProfile(ctx context.Context, userID string) (domain.P
 	var lastStudy *time.Time
 	err := s.pool.QueryRow(
 		ctx,
-		`SELECT p.user_id, p.display_name, p.target_topik_level, p.preferred_language, p.avatar_config,
+		`SELECT p.user_id, COALESCE(p.username, p.user_id::TEXT), p.display_name, p.target_topik_level, p.preferred_language, p.avatar_config,
 		        s.level, s.exp, s.streak_days, s.longest_streak_days, s.last_study_date
 		 FROM profiles p
 		 JOIN profile_stats s ON s.user_id = p.user_id
@@ -114,6 +115,7 @@ func (s *PostgresStore) GetProfile(ctx context.Context, userID string) (domain.P
 		userID,
 	).Scan(
 		&p.UserID,
+		&p.Username,
 		&p.DisplayName,
 		&p.TargetTopikLevel,
 		&p.PreferredLanguage,
