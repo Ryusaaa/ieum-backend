@@ -40,3 +40,8 @@ Status dokumen: In Progress (T1 & T2 endpoints). Sumber kebenaran kontrak berada
 - `POST /v1/srs/sync` (Bearer JWT)
   - Body: `{"events":[{"client_event_id","card_id","grade","reviewed_at"}]}`
   - Aturan konflik: tiap review offline membawa `client_event_id` (UUID); `ON CONFLICT (client_event_id) DO NOTHING` memastikan sinkronisasi ulang aman dan idempoten, dengan urutan pemrosesan mengikuti `reviewed_at`.
+
+## AI Tutor Streaming SSE
+- `POST /v1/tutor/stream` (Bearer JWT)
+  - Body: `{"prompt":"...","language":"id"}`
+  - Response: `text/event-stream`, baris `data: {"token":"..."}` diikuti `data: [DONE]`.

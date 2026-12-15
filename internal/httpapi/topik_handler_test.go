@@ -32,7 +32,7 @@ func (m *memoryTopikStore) RecordTopikAttempt(_ context.Context, _ string, _ str
 func TestTopikAttemptSubmission(t *testing.T) {
 	store := &memoryTopikStore{}
 	secret := "topik-secret"
-	router := NewRouter(fakePinger{}, nil, nil, nil, NewTopikHandler(store), secret)
+	router := NewRouter(fakePinger{}, nil, nil, nil, NewTopikHandler(store), nil, secret)
 	token, _ := auth.SignAccessToken("user-1", secret, 15*time.Minute, time.Now())
 
 	body := `{"section":"reading","topik_level":1,"total_questions":4,"correct_count":3,"duration_seconds":95}`
