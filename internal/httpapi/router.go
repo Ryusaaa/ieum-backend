@@ -12,6 +12,7 @@ func NewRouter(
 	authHandler *AuthHandler,
 	profileHandler *ProfileHandler,
 	srsHandler *SRSHandler,
+	topikHandler *TopikHandler,
 	jwtSecret string,
 ) http.Handler {
 	r := chi.NewRouter()
@@ -39,6 +40,10 @@ func NewRouter(
 				protected.Post("/vocab", srsHandler.CreateVocab)
 				protected.Get("/srs/due", srsHandler.ListDue)
 				protected.Post("/srs/sync", srsHandler.Sync)
+			}
+			if topikHandler != nil {
+				protected.Get("/learning-path", topikHandler.ListLearningPath)
+				protected.Post("/topik/attempts", topikHandler.SubmitAttempt)
 			}
 		})
 	})
