@@ -16,6 +16,7 @@ import (
 	"github.com/Ryusaaa/ieum-backend/internal/migrate"
 	"github.com/Ryusaaa/ieum-backend/internal/repository"
 	"github.com/Ryusaaa/ieum-backend/internal/service"
+	"github.com/Ryusaaa/ieum-backend/internal/tutor"
 	"github.com/Ryusaaa/ieum-backend/migrations"
 )
 
@@ -47,12 +48,21 @@ func run() error {
 	authService := service.NewAuthService(store, cfg.JWTSecret, cfg.AccessTTL, cfg.RefreshTTL)
 	profileService := service.NewProfileService(store)
 	srsService := service.NewSRSService(store, domain.SM2Scheduler{})
+	var tutorProvider tutor.Provider = tutor.FakeProvider{}
+	if os.Getenv("AI_PROVIDER") == "agnes" {
+		tutorProvider = tutor.NewAgnesProvider(
+			os.Getenv("AI_API_KEY"),
+			os.Getenv("AI_BASE_URL"),
+			os.Getenv("AI_MODEL"),
+		)
+	}
 	router := httpapi.NewRouter(
 		pool,
 		httpapi.NewAuthHandler(authService),
 		httpapi.NewProfileHandler(profileService),
 		httpapi.NewSRSHandler(srsService),
 		httpapi.NewTopikHandler(store),
+		httpapi.NewTutorHandler(tutorProvider),
 		cfg.JWTSecret,
 	)
 

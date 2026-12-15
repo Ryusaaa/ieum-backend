@@ -92,7 +92,7 @@ func TestSRSCreateAndIdempotentSync(t *testing.T) {
 	store := newMemorySRSStore()
 	srsSvc := service.NewSRSService(store, domain.SM2Scheduler{})
 	secret := "srs-test-secret"
-	router := NewRouter(fakePinger{}, nil, nil, NewSRSHandler(srsSvc), nil, secret)
+	router := NewRouter(fakePinger{}, nil, nil, NewSRSHandler(srsSvc), nil, nil, secret)
 	token, err := auth.SignAccessToken("user-1", secret, 15*time.Minute, time.Now())
 	if err != nil {
 		t.Fatalf("sign token: %v", err)
