@@ -1,0 +1,33 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ieum}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ieum_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-ieum}
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - ieum_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ieum} -d ${POSTGRES_DB:-ieum}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      APP_PORT: ${APP_PORT:-8080}
+      DATABASE_URL: postgres://${POSTGRES_USER:-ieum}:${POSTGRES_PASSWORD:-ieum_dev}@postgres:5432/${POSTGRES_DB:-ieum}?sslmode=disable
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  ieum_pgdata:
