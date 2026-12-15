@@ -52,6 +52,7 @@ func run() error {
 		httpapi.NewAuthHandler(authService),
 		httpapi.NewProfileHandler(profileService),
 		httpapi.NewSRSHandler(srsService),
+		httpapi.NewTopikHandler(store),
 		cfg.JWTSecret,
 	)
 
