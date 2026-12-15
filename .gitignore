@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+
+bin/
+dist/
+coverage.out
+*.exe
+*.test
+*.log
+.DS_Store
+Thumbs.db
