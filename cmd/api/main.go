@@ -13,6 +13,8 @@ import (
 	"github.com/Ryusaaa/ieum-backend/internal/database"
 	"github.com/Ryusaaa/ieum-backend/internal/httpapi"
 	"github.com/Ryusaaa/ieum-backend/internal/migrate"
+	"github.com/Ryusaaa/ieum-backend/internal/repository"
+	"github.com/Ryusaaa/ieum-backend/internal/service"
 	"github.com/Ryusaaa/ieum-backend/migrations"
 )
 
@@ -40,9 +42,19 @@ func run() error {
 		return err
 	}
 
+	store := repository.NewPostgresStore(pool)
+	authService := service.NewAuthService(store, cfg.JWTSecret, cfg.AccessTTL, cfg.RefreshTTL)
+	profileService := service.NewProfileService(store)
+	router := httpapi.NewRouter(
+		pool,
+		httpapi.NewAuthHandler(authService),
+		httpapi.NewProfileHandler(profileService),
+		cfg.JWTSecret,
+	)
+
 	server := &http.Server{
 		Addr:         ":" + cfg.Port,
-		Handler:      httpapi.NewRouter(pool),
+		Handler:      router,
 		ReadTimeout:  cfg.ReadTimeout,
 		WriteTimeout: cfg.WriteTimeout,
 	}
