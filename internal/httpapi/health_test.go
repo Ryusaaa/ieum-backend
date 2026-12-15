@@ -43,7 +43,7 @@ func TestHealthEndpoint(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			router := NewRouter(fakePinger{err: tc.pingErr}, nil, nil, "test-secret")
+			router := NewRouter(fakePinger{err: tc.pingErr}, nil, nil, nil, "test-secret")
 			req := httptest.NewRequest(http.MethodGet, "/v1/health", nil)
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, req)

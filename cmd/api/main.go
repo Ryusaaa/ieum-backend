@@ -11,6 +11,7 @@ import (
 
 	"github.com/Ryusaaa/ieum-backend/internal/config"
 	"github.com/Ryusaaa/ieum-backend/internal/database"
+	"github.com/Ryusaaa/ieum-backend/internal/domain"
 	"github.com/Ryusaaa/ieum-backend/internal/httpapi"
 	"github.com/Ryusaaa/ieum-backend/internal/migrate"
 	"github.com/Ryusaaa/ieum-backend/internal/repository"
@@ -45,10 +46,12 @@ func run() error {
 	store := repository.NewPostgresStore(pool)
 	authService := service.NewAuthService(store, cfg.JWTSecret, cfg.AccessTTL, cfg.RefreshTTL)
 	profileService := service.NewProfileService(store)
+	srsService := service.NewSRSService(store, domain.SM2Scheduler{})
 	router := httpapi.NewRouter(
 		pool,
 		httpapi.NewAuthHandler(authService),
 		httpapi.NewProfileHandler(profileService),
+		httpapi.NewSRSHandler(srsService),
 		cfg.JWTSecret,
 	)
 
