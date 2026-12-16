@@ -1,25 +1,62 @@
 # Ieum Backend (`ieum-backend`)
 
-Backend API Go, migrasi PostgreSQL (`goose`), dan konfigurasi Docker untuk aplikasi belajar bahasa Korea **Ieum (이음)**.
+Backend API Go, migrasi PostgreSQL (`goose`), dan orkestrasi layanan untuk **Ieum (`이음`)** — aplikasi pembelajaran bahasa Korea dan persiapan **TOPIK**.
+
+Repositori utama frontend: [`Ryusaaa/ieum`](https://github.com/Ryusaaa/ieum)
+
+---
 
 ## Ringkasan Arsitektur
 
-- **HTTP Router:** Go `chi/v5` di prefix `/v1`.
-- **Database:** PostgreSQL 16 via `pgx/v5`, migrasi SQL embedded (`migrations/embed.go`) dengan `goose` (`00001`–`00005`) yang otomatis dijalankan saat server start.
-- **Autentikasi:** Password `argon2id`, access token JWT pendek, dan rotasi refresh token (`refresh_tokens`).
-- **Domain:** Profil & bahasa (`id`/`en`/`ko`), statistik belajar (`level`, `exp`, `streak_days`), SRS SM-2 (`srs_cards`, `srs_review_logs`), jalur belajar & percobaan TOPIK (`learning_units`, `topik_attempts`), serta AI Tutor SSE (`FakeProvider` dan `AgnesProvider`).
+- **HTTP Router:** Go `1.22` dengan `chi/v5` di prefix `/v1` (`cmd/api` & `internal/httpapi`).
+- **Database & Migrasi:** PostgreSQL (`pgx/v5`) + migrasi SQL embedded (`migrations/embed.go`) dengan `goose` (`00001`–`00007`) yang berjalan otomatis saat aplikasi menyala:
+  - `00001_init_users_profiles.sql` — akun pengguna & profil dasar
+  - `00002_profile_stats_language_social.sql` — level, EXP, streak harian, pilihan bahasa (`id`/`en`/`ko`), relasi teman & feed
+  - `00003_refresh_tokens.sql` — rotasi refresh token
+  - `00004_hangul_vocab_srs.sql` — kosakata & kartu SRS SM-2
+  - `00005_learning_path_topik.sql` — jalur belajar & percobaan simulasi TOPIK
+  - `00006_seed_learning_content.sql` — seed kosakata & unit awal
+  - `00007_tutor_sandbox_and_social.sql` — konfigurasi Sandbox Personalisasi AI Tutor & feed sosial
+- **Autentikasi:** Password `argon2id`, access token JWT berumur pendek, serta rotasi refresh token (`refresh_tokens`).
+- **AI Tutor (`internal/tutor`):** Streaming Server-Sent Events (`/v1/tutor/stream`), fallback offline `FakeProvider`, integrasi `AgnesProvider` (OpenAI-compatible), serta **Sandbox Personalisasi Tutor** (fokus skill, gaya mengajar, instruksi kustom, dan preview respons langsung).
 
-## Endpoint `/v1`
+---
+
+## Struktur Direktori
+
+```text
+ieum-backend/
+├── cmd/api/                  # Titik masuk binary server HTTP
+├── internal/
+│   ├── auth/                 # Argon2id hashing & penerbitan JWT/refresh token
+│   ├── config/               # Loader variabel lingkungan (.env / OS env)
+│   ├── database/             # Pool koneksi PostgreSQL pgx/v5
+│   ├── domain/               # Model domain & struktur respons
+│   ├── httpapi/              # Router chi/v5, middleware auth, handler & unit test
+│   ├── migrate/              # Runner Goose embedded migrations
+│   ├── repository/           # Query PostgreSQL terstruktur
+│   ├── service/              # Logika bisnis profil, SRS, TOPIK, sosial
+│   └── tutor/                # Provider AI (Agnes/Fake), SSE streaming, sandbox prompt
+├── migrations/               # Skema SQL 00001–00007 + embed.go
+├── scripts/check.ps1         # Gerbang kualitas lokal (gofmt, go vet, go test)
+├── .github/workflows/ci.yml  # CI GitHub Actions (PostgreSQL 16 + go test -race)
+├── Dockerfile & docker-compose.yml
+└── LICENSE
+```
+
+---
+
+## Daftar Endpoint `/v1`
 
 | Method & Path | Auth | Fungsi |
 |---|---|---|
 | `GET /v1/health` | Publik | Health check server dan koneksi PostgreSQL |
-| `POST /v1/auth/register` | Publik | Registrasi akun + buat profil awal & stats |
-| `POST /v1/auth/login` | Publik | Login dan terbitkan pasangan JWT + refresh token |
+| `POST /v1/auth/register` | Publik | Registrasi akun + inisialisasi profil, stats, & sandbox |
+| `POST /v1/auth/login` | Publik | Login & terbitkan JWT + refresh token |
 | `POST /v1/auth/refresh` | Publik | Rotasi refresh token |
 | `POST /v1/auth/logout` | Publik | Revoke refresh token |
 | `GET /v1/vocab` | Publik | Daftar kosakata (`?topik_level=`) |
-| `GET /v1/profile` | Bearer | Ambil profil, target TOPIK, bahasa, & statistik |
+| `GET /v1/profile` | Bearer | Ambil profil `@username`, target TOPIK, bahasa, & statistik |
 | `PATCH /v1/profile` | Bearer | Perbarui nama, target TOPIK, bahasa, & `avatar_config` |
 | `POST /v1/vocab` | Bearer | Tambah kosakata buatan pengguna |
 | `GET /v1/srs/due` | Bearer | Kartu SRS yang jatuh tempo |
@@ -27,38 +64,58 @@ Backend API Go, migrasi PostgreSQL (`goose`), dan konfigurasi Docker untuk aplik
 | `GET /v1/learning-path` | Bearer | Daftar unit kurikulum dan progres pengguna |
 | `POST /v1/topik/attempts` | Bearer | Simpan skor simulasi TOPIK |
 | `POST /v1/tutor/stream` | Bearer | Streaming balasan AI Tutor via Server-Sent Events (SSE) |
-| `GET /v1/stats/summary` | Bearer | Ringkasan statistik belajar & kesiapan TOPIK |
+| `GET /v1/tutor/sandbox` | Bearer | Ambil konfigurasi Sandbox Personalisasi AI Tutor |
+| `PUT /v1/tutor/sandbox` | Bearer | Simpan konfigurasi Sandbox Personalisasi AI Tutor |
+| `POST /v1/tutor/sandbox/preview` | Bearer | Uji coba respons AI Tutor dengan profil sandbox aktif |
+| `GET /v1/stats/summary` | Bearer | Ringkasan statistik belajar & skor kesiapan TOPIK |
+| `GET /v1/social/friends` | Bearer | Daftar teman pengguna |
+| `POST /v1/social/friends` | Bearer | Tambah teman berdasarkan `@username` |
+| `GET /v1/social/feeds` | Bearer | Ambil timeline feed progres belajar & cheer |
+| `POST /v1/social/feeds` | Bearer | Kirim catatan progres atau `cheer` ke timeline sosial |
 
-## Konfigurasi & Menjalankan Lokal
+---
 
-1. Salin konfigurasi contoh (`.env` bersifat rahasia dan diabaikan oleh Git):
+## Menjalankan Secara Lokal
+
+### 1. Salin & Atur `.env`
 
 ```powershell
 cp .env.example .env
 ```
 
-2. Variabel penting pada `.env`:
-   - `APP_PORT=8080`
-   - `DATABASE_URL=postgres://ieum:ieum_dev@localhost:5433/ieum?sslmode=disable` (untuk host Windows dengan port Compose `5433`)
-   - `JWT_ACCESS_SECRET` & `JWT_REFRESH_SECRET`
-   - `AI_PROVIDER=fake` (atau `agnes` dengan `AI_BASE_URL`, `AI_MODEL`, dan `AI_API_KEY`)
+Variabel penting pada `.env`:
+- `APP_PORT=8080`
+- `DATABASE_URL=postgres://ieum:ieum_dev@localhost:5433/ieum?sslmode=disable` (atau sesuaikan port PostgreSQL lokal)
+- `JWT_ACCESS_SECRET` & `JWT_REFRESH_SECRET`
+- `AI_PROVIDER=agnes` (atau `fake` untuk mode mock offline) dengan `AI_BASE_URL`, `AI_MODEL`, dan `AI_API_KEY`
 
-3. Jalankan dengan Docker Compose (PostgreSQL di port host `5433`, API di `8080`):
+### 2. Mode Manual (Host Go + PostgreSQL Lokal)
 
-```powershell
-docker compose up -d --build
-```
-
-Atau jalankan server Go langsung dari host setelah container `postgres` menyala:
+Pastikan service PostgreSQL berjalan dan database target siap, lalu jalankan:
 
 ```powershell
 go run ./cmd/api
 ```
 
-## Pengujian & Gerbang Kualitas
+### 3. Mode Docker Compose (PostgreSQL di port `5433` + API `8080`)
+
+```powershell
+docker compose up -d --build
+```
+
+---
+
+## Pengujian & Verifikasi CI
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1
 ```
 
-Skrip tersebut menjalankan `gofmt -l .`, `go vet ./...`, `golangci-lint run` (jika tersedia), dan `go test (-race) ./...`.
+Skrip lokal menjalankan `gofmt -l .`, `go vet ./...`, `golangci-lint run` (jika tersedia), dan `go test (-race) ./...`. Pipeline GitHub Actions di [`.github/workflows/ci.yml`](.github/workflows/ci.yml) menjalankan pengecekan yang sama bersama service `postgres:16-alpine` pada setiap push dan pull request ke `main`.
+
+---
+
+## Lisensi & Hak Cipta
+
+Hak Cipta © 2026 **Ryusaaa**.  
+Dirilis di bawah lisensi **MIT** — lihat berkas [`LICENSE`](LICENSE) untuk ketentuan lengkap.
