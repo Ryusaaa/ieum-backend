@@ -16,6 +16,7 @@ type RouterDeps struct {
 	TutorHandler   *TutorHandler
 	StatsHandler   *StatsHandler
 	SocialHandler  *SocialHandler
+	ContentHandler *ContentHandler
 	JWTSecret      string
 }
 
@@ -86,6 +87,11 @@ func NewRouterWithDeps(deps RouterDeps) http.Handler {
 				protected.Post("/social/friends", deps.SocialHandler.AddFriend)
 				protected.Get("/social/feeds", deps.SocialHandler.ListFeeds)
 				protected.Post("/social/feeds", deps.SocialHandler.CreateFeed)
+			}
+			if deps.ContentHandler != nil {
+				protected.Get("/content/books", deps.ContentHandler.ListBooks)
+				protected.Get("/content/books/{slug}", deps.ContentHandler.GetBook)
+				protected.Get("/content/books/{slug}/items", deps.ContentHandler.ListBookItems)
 			}
 		})
 	})

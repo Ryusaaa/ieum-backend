@@ -10,3 +10,12 @@ coverage.out
 *.log
 .DS_Store
 Thumbs.db
+
+tmp_import/
+import_reports/
+components-book-reference/
+*.pdf
+*.ndjson
+*.sqlite
+*.sqlite3
+*.book.json

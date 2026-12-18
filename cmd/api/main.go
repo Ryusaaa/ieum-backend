@@ -65,6 +65,7 @@ func run() error {
 		TutorHandler:   httpapi.NewTutorHandlerWithSandbox(tutorProvider, store),
 		StatsHandler:   httpapi.NewStatsHandler(store),
 		SocialHandler:  httpapi.NewSocialHandler(store),
+		ContentHandler: httpapi.NewContentHandler(store, cfg.ContentAllowedUserIDs, cfg.ContentRateLimitPerMin),
 		JWTSecret:      cfg.JWTSecret,
 	})
 
