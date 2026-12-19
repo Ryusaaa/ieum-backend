@@ -75,11 +75,29 @@ type ChatTurn struct {
 	Content string `json:"content"`
 }
 
+const ModeTranslate = "translate"
+
 type ChatRequest struct {
 	Prompt   string         `json:"prompt"`
 	Language string         `json:"language"`
 	History  []ChatTurn     `json:"history,omitempty"`
 	Sandbox  *SandboxConfig `json:"sandbox,omitempty"`
+	Mode     string         `json:"mode,omitempty"`
+}
+
+func (r ChatRequest) isTranslation() bool {
+	return strings.EqualFold(strings.TrimSpace(r.Mode), ModeTranslate)
+}
+
+func buildTranslationSystemPrompt(language string) string {
+	switch strings.ToLower(strings.TrimSpace(language)) {
+	case "en":
+		return "Translate the Korean learning material from the user into natural English. Keep line breaks and numbering. Output only the translation, without notes, romanization, or commentary."
+	case "ko":
+		return "사용자가 보낸 한국어 학습 자료를 쉬운 한국어로 풀어 설명하세요. 줄바꿈과 번호를 유지하고 설명문만 출력하세요."
+	default:
+		return "Terjemahkan materi belajar bahasa Korea dari pengguna ke Bahasa Indonesia yang alami. Pertahankan baris baru dan penomoran. Tulis hanya terjemahannya, tanpa catatan, romanisasi, atau komentar."
+	}
 }
 
 type Provider interface {
@@ -101,6 +119,9 @@ func (f FakeProvider) StreamReply(ctx context.Context, req ChatRequest) (<-chan 
 			return
 		}
 		tokens := f.Tokens
+		if len(tokens) == 0 && req.isTranslation() {
+			tokens = []string{"[" + strings.ToLower(strings.TrimSpace(req.Language)) + "] ", req.Prompt}
+		}
 		if len(tokens) == 0 {
 			tokens = buildSandboxPreviewTokens(req)
 		}
@@ -198,6 +219,12 @@ func buildTutorSystemPrompt(req ChatRequest) string {
 }
 
 func buildMessages(req ChatRequest) []map[string]string {
+	if req.isTranslation() {
+		return []map[string]string{
+			{"role": "system", "content": buildTranslationSystemPrompt(req.Language)},
+			{"role": "user", "content": req.Prompt},
+		}
+	}
 	messages := []map[string]string{
 		{"role": "system", "content": buildTutorSystemPrompt(req)},
 	}
@@ -226,7 +253,7 @@ func (a AgnesProvider) StreamReply(ctx context.Context, req ChatRequest) (<-chan
 			errCh <- ErrEmptyPrompt
 			return
 		}
-		if req.Sandbox != nil && req.Sandbox.UseSandboxMock {
+		if !req.isTranslation() && req.Sandbox != nil && req.Sandbox.UseSandboxMock {
 			for _, tok := range buildSandboxPreviewTokens(req) {
 				select {
 				case <-ctx.Done():

@@ -46,3 +46,29 @@ func TestBuildMessagesCapsHistoryTurns(t *testing.T) {
 		t.Fatalf("len(messages) = %d, want %d", len(messages), 1+maxHistoryTurns+1)
 	}
 }
+
+func TestBuildMessagesTranslationModeUsesTranslatorPromptWithoutHistory(t *testing.T) {
+	messages := buildMessages(ChatRequest{
+		Prompt:   "가계부를 써요.",
+		Language: "id",
+		Mode:     "translate",
+		History:  []ChatTurn{{Role: "user", Content: "old"}},
+		Sandbox:  &SandboxConfig{UseSandboxMock: true},
+	})
+	if len(messages) != 2 {
+		t.Fatalf("len(messages) = %d, want 2", len(messages))
+	}
+	if !strings.Contains(messages[0]["content"], "Terjemahkan") {
+		t.Fatalf("unexpected system prompt: %s", messages[0]["content"])
+	}
+	if messages[1]["content"] != "가계부를 써요." {
+		t.Fatalf("unexpected user content: %s", messages[1]["content"])
+	}
+}
+
+func TestBuildMessagesWithoutModeKeepsTutorPrompt(t *testing.T) {
+	messages := buildMessages(ChatRequest{Prompt: "hi", Language: "en"})
+	if strings.Contains(messages[0]["content"], "Translate the Korean") {
+		t.Fatal("tutor request must not use translation prompt")
+	}
+}
