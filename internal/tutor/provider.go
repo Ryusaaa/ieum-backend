@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	defaultAgnesBaseURL = "https://api.agnes.ai/v1"
-	defaultAgnesModel   = "agnes"
+	defaultAgnesBaseURL = "https://apihub.agnes-ai.com/v1"
+	defaultAgnesModel   = "agnes-3.0-flash"
 	agnesRequestTimeout = 60 * time.Second
 	maxHistoryTurns     = 6
 )
