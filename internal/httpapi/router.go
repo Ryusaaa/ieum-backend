@@ -47,6 +47,12 @@ func NewRouterWithDeps(deps RouterDeps) http.Handler {
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
+	r.Get("/", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{
+			"status":  "ok",
+			"service": "ieum-api",
+		})
+	})
 	r.Route("/v1", func(v1 chi.Router) {
 		v1.Get("/health", NewHealthHandler(deps.Pinger))
 		if deps.AuthHandler != nil {

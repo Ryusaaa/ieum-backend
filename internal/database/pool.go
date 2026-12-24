@@ -7,18 +7,41 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const pingTimeout = 3 * time.Second
+const (
+	pingTimeout     = 20 * time.Second
+	maxPingAttempts = 3
+	retryDelay      = 2 * time.Second
+)
 
 func OpenPool(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
-	pool, err := pgxpool.New(ctx, databaseURL)
+	poolCfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, err
 	}
-	pingCtx, cancel := context.WithTimeout(ctx, pingTimeout)
-	defer cancel()
-	if err := pool.Ping(pingCtx); err != nil {
-		pool.Close()
+	poolCfg.MaxConnIdleTime = 4 * time.Minute
+
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
+	if err != nil {
 		return nil, err
 	}
-	return pool, nil
+
+	var lastErr error
+	for attempt := 0; attempt < maxPingAttempts; attempt++ {
+		pingCtx, cancel := context.WithTimeout(ctx, pingTimeout)
+		lastErr = pool.Ping(pingCtx)
+		cancel()
+		if lastErr == nil {
+			return pool, nil
+		}
+		if attempt < maxPingAttempts-1 {
+			select {
+			case <-ctx.Done():
+				pool.Close()
+				return nil, ctx.Err()
+			case <-time.After(retryDelay):
+			}
+		}
+	}
+	pool.Close()
+	return nil, lastErr
 }

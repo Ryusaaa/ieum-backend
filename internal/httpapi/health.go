@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-const healthCheckTimeout = 2 * time.Second
+const healthCheckTimeout = 10 * time.Second
 
 type DBPinger interface {
 	Ping(ctx context.Context) error
