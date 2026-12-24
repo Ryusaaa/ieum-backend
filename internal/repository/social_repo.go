@@ -37,12 +37,17 @@ type FeedPostView struct {
 func (s *PostgresStore) ListFriends(ctx context.Context, userID string) ([]FriendView, error) {
 	rows, err := s.pool.Query(
 		ctx,
-		`SELECT p.user_id, COALESCE(p.username, ''), p.display_name, ps.level, ps.streak_days, f.status
-		 FROM friendships f
-		 JOIN profiles p ON p.user_id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END
-		 JOIN profile_stats ps ON ps.user_id = p.user_id
-		 WHERE (f.requester_id = $1 OR f.addressee_id = $1) AND f.status IN ('accepted', 'pending')
-		 ORDER BY f.updated_at DESC`,
+		`SELECT user_id, username, display_name, level, streak_days, status
+		 FROM (
+		     SELECT DISTINCT ON (p.user_id)
+		            p.user_id, COALESCE(p.username, '') AS username, p.display_name, ps.level, ps.streak_days, f.status, f.updated_at
+		     FROM friendships f
+		     JOIN profiles p ON p.user_id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END
+		     JOIN profile_stats ps ON ps.user_id = p.user_id
+		     WHERE (f.requester_id = $1 OR f.addressee_id = $1) AND f.status IN ('accepted', 'pending')
+		     ORDER BY p.user_id, f.updated_at DESC
+		 ) sub
+		 ORDER BY updated_at DESC`,
 		userID,
 	)
 	if err != nil {
@@ -95,16 +100,34 @@ func (s *PostgresStore) AddFriendByUsername(
 		return FriendView{}, ErrSelfFriend
 	}
 
-	_, err = s.pool.Exec(
+	var existingStatus string
+	revErr := s.pool.QueryRow(
 		ctx,
-		`INSERT INTO friendships (id, requester_id, addressee_id, status)
-		 VALUES ($1, $2, $3, 'accepted')
-		 ON CONFLICT (requester_id, addressee_id)
-		 DO UPDATE SET status = 'accepted', updated_at = NOW()`,
-		friendshipID,
-		requesterID,
+		`SELECT status FROM friendships WHERE requester_id = $1 AND addressee_id = $2`,
 		targetID,
-	)
+		requesterID,
+	).Scan(&existingStatus)
+	if revErr == nil {
+		_, err = s.pool.Exec(
+			ctx,
+			`UPDATE friendships
+			 SET status = 'accepted', updated_at = NOW()
+			 WHERE requester_id = $1 AND addressee_id = $2`,
+			targetID,
+			requesterID,
+		)
+	} else {
+		_, err = s.pool.Exec(
+			ctx,
+			`INSERT INTO friendships (id, requester_id, addressee_id, status)
+			 VALUES ($1, $2, $3, 'accepted')
+			 ON CONFLICT (requester_id, addressee_id)
+			 DO UPDATE SET status = 'accepted', updated_at = NOW()`,
+			friendshipID,
+			requesterID,
+			targetID,
+		)
+	}
 	if err != nil {
 		return FriendView{}, err
 	}

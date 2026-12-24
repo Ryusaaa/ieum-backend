@@ -6,7 +6,7 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -o /out/ieum-api ./cmd/api
 
 FROM alpine:3.20
-RUN adduser -D -u 10001 ieum
+RUN apk add --no-cache ca-certificates && adduser -D -u 10001 ieum
 USER ieum
 WORKDIR /app
 COPY --from=builder /out/ieum-api /app/ieum-api

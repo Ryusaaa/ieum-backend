@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/Ryusaaa/ieum-backend/internal/auth"
 	"github.com/Ryusaaa/ieum-backend/internal/repository"
@@ -18,11 +19,21 @@ type SocialStore interface {
 }
 
 type SocialHandler struct {
-	store SocialStore
+	store     SocialStore
+	hub       *SocialHub
+	jwtSecret string
 }
 
 func NewSocialHandler(store SocialStore) *SocialHandler {
 	return &SocialHandler{store: store}
+}
+
+func NewSocialHandlerWithHub(store SocialStore, hub *SocialHub, jwtSecret string) *SocialHandler {
+	return &SocialHandler{
+		store:     store,
+		hub:       hub,
+		jwtSecret: jwtSecret,
+	}
 }
 
 func (h *SocialHandler) ListFriends(w http.ResponseWriter, r *http.Request) {
@@ -63,6 +74,18 @@ func (h *SocialHandler) AddFriend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, friend)
+	if h.hub != nil {
+		now := time.Now().UTC()
+		h.hub.BroadcastToUsers([]string{userID}, SocialEvent{
+			Type:   "friend_added",
+			Friend: &friend,
+			SentAt: now,
+		})
+		h.hub.BroadcastToUsers([]string{friend.UserID}, SocialEvent{
+			Type:   "friend_sync",
+			SentAt: now,
+		})
+	}
 }
 
 func (h *SocialHandler) ListFeeds(w http.ResponseWriter, r *http.Request) {
@@ -100,4 +123,17 @@ func (h *SocialHandler) CreateFeed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, post)
+	if h.hub != nil {
+		recipients := []string{userID}
+		if friends, listErr := h.store.ListFriends(r.Context(), userID); listErr == nil {
+			for _, friend := range friends {
+				recipients = append(recipients, friend.UserID)
+			}
+		}
+		h.hub.BroadcastToUsers(recipients, SocialEvent{
+			Type:   "feed_created",
+			Post:   &post,
+			SentAt: time.Now().UTC(),
+		})
+	}
 }

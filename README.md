@@ -9,7 +9,7 @@ Repositori utama frontend: [`Ryusaaa/ieum`](https://github.com/Ryusaaa/ieum)
 ## Ringkasan Arsitektur
 
 - **HTTP Router:** Go `1.22` dengan `chi/v5` di prefix `/v1` (`cmd/api` & `internal/httpapi`).
-- **Database & Migrasi:** PostgreSQL (`pgx/v5`) + migrasi SQL embedded (`migrations/embed.go`) dengan `goose` (`00001`–`00007`) yang berjalan otomatis saat aplikasi menyala:
+- **Database & Migrasi:** PostgreSQL (`pgx/v5`) + migrasi SQL embedded (`migrations/embed.go`) dengan `goose` (`00001`–`00008`) yang berjalan otomatis saat aplikasi menyala:
   - `00001_init_users_profiles.sql` — akun pengguna & profil dasar
   - `00002_profile_stats_language_social.sql` — level, EXP, streak harian, pilihan bahasa (`id`/`en`/`ko`), relasi teman & feed
   - `00003_refresh_tokens.sql` — rotasi refresh token
@@ -17,8 +17,12 @@ Repositori utama frontend: [`Ryusaaa/ieum`](https://github.com/Ryusaaa/ieum)
   - `00005_learning_path_topik.sql` — jalur belajar & percobaan simulasi TOPIK
   - `00006_seed_learning_content.sql` — seed kosakata & unit awal
   - `00007_tutor_sandbox_and_social.sql` — konfigurasi Sandbox Personalisasi AI Tutor & feed sosial
+  - `00008_content_books_and_items.sql` — katalog buku referensi & item pembelajaran terstruktur (`content_books`, `content_items`)
 - **Autentikasi:** Password `argon2id`, access token JWT berumur pendek, serta rotasi refresh token (`refresh_tokens`).
-- **AI Tutor (`internal/tutor`):** Streaming Server-Sent Events (`/v1/tutor/stream`), fallback offline `FakeProvider`, integrasi `AgnesProvider` (OpenAI-compatible), serta **Sandbox Personalisasi Tutor** (fokus skill, gaya mengajar, instruksi kustom, dan preview respons langsung).
+- **AI Tutor (`internal/tutor`):** Streaming Server-Sent Events (`/v1/tutor/stream`, termasuk `mode: "translate"`), guardrails topik ketat & stream sanitizer `<think>`, fallback offline `FakeProvider`, integrasi `AgnesProvider` (OpenAI-compatible), serta **Sandbox Personalisasi Tutor**.
+- **Real-Time Social WebSocket (`/v1/social/ws`):** Hub WebSocket (`gorilla/websocket`) untuk sinkronisasi instan tambah teman dan feed belajar.
+- **CLI Konten (`cmd/import-books` & `cmd/translate-books`):** Impor buku referensi tanpa gambar biner serta terjemahan massal kosakata idempoten ke `meaning_id`.
+- **Siap Cloud Deploy:** `Dockerfile` menyertakan `ca-certificates` untuk koneksi TLS ke Neon Postgres & Agnes AI, serta `config.go` mendukung fallback variabel `PORT` dari Koyeb/Render.
 
 ---
 
@@ -72,6 +76,10 @@ ieum-backend/
 | `POST /v1/social/friends` | Bearer | Tambah teman berdasarkan `@username` |
 | `GET /v1/social/feeds` | Bearer | Ambil timeline feed progres belajar & cheer |
 | `POST /v1/social/feeds` | Bearer | Kirim catatan progres atau `cheer` ke timeline sosial |
+| `GET /v1/social/ws` | Bearer / `?token=` | WebSocket real-time untuk event teman & feed |
+| `GET /v1/content/books` | Bearer | Daftar katalog buku pembelajaran (`ETag` & rate-limit) |
+| `GET /v1/content/books/{slug}` | Bearer | Metadata buku tertentu |
+| `GET /v1/content/books/{slug}/items` | Bearer | Halaman item buku (`after`, `limit`, `since_version`) |
 
 ---
 
