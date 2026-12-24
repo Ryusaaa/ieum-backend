@@ -56,6 +56,7 @@ func run() error {
 			os.Getenv("AI_MODEL"),
 		)
 	}
+	socialHub := httpapi.NewSocialHub()
 	router := httpapi.NewRouterWithDeps(httpapi.RouterDeps{
 		Pinger:         pool,
 		AuthHandler:    httpapi.NewAuthHandler(authService),
@@ -64,7 +65,7 @@ func run() error {
 		TopikHandler:   httpapi.NewTopikHandler(store),
 		TutorHandler:   httpapi.NewTutorHandlerWithSandbox(tutorProvider, store),
 		StatsHandler:   httpapi.NewStatsHandler(store),
-		SocialHandler:  httpapi.NewSocialHandler(store),
+		SocialHandler:  httpapi.NewSocialHandlerWithHub(store, socialHub, cfg.JWTSecret),
 		ContentHandler: httpapi.NewContentHandler(store, cfg.ContentAllowedUserIDs, cfg.ContentRateLimitPerMin),
 		JWTSecret:      cfg.JWTSecret,
 	})

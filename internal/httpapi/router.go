@@ -58,6 +58,9 @@ func NewRouterWithDeps(deps RouterDeps) http.Handler {
 		if deps.SRSHandler != nil {
 			v1.Get("/vocab", deps.SRSHandler.ListVocab)
 		}
+		if deps.SocialHandler != nil {
+			v1.Get("/social/ws", deps.SocialHandler.ServeWS)
+		}
 		v1.Group(func(protected chi.Router) {
 			protected.Use(RequireAuth(deps.JWTSecret))
 			if deps.ProfileHandler != nil {

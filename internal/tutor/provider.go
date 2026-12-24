@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	defaultAgnesBaseURL = "https://api.agnes.ai/v1"
-	defaultAgnesModel   = "agnes"
+	defaultAgnesBaseURL = "https://apihub.agnes-ai.com/v1"
+	defaultAgnesModel   = "agnes-3.0-flash"
 	agnesRequestTimeout = 60 * time.Second
 	maxHistoryTurns     = 6
 )
@@ -138,6 +138,9 @@ func (f FakeProvider) StreamReply(ctx context.Context, req ChatRequest) (<-chan 
 }
 
 func buildSandboxPreviewTokens(req ChatRequest) []string {
+	if intent := classifyTutorIntent(req.Prompt); intent != intentInScope {
+		return buildGuardedReply(intent, req)
+	}
 	cfg := DefaultSandboxConfig()
 	if req.Sandbox != nil {
 		cfg = req.Sandbox.Normalized()
@@ -207,14 +210,17 @@ func buildTutorSystemPrompt(req ChatRequest) string {
 
 	switch strings.ToLower(strings.TrimSpace(req.Language)) {
 	case "en":
-		return "You are Ieum (이음), a real-time Korean and TOPIK tutor." + personalization +
-			" Reply concisely with natural Korean phrases first, followed by a brief English explanation and a clear 'Feedback:' tip on grammar, vocabulary, or pronunciation."
+		return "You are Tutor Ieum (이음), a friendly Korean & TOPIK coach in the Ieum app (built by solo developer Ryusaaa, open source except book assets from friends and external sources)." + personalization +
+			" Allowed scope: Korean language & TOPIK/KIIP, Korean culture/etiquette, Tutor Ieum persona, and Ieum app info. Politely decline off-topic requests." +
+			" Style: Reply in English like a crisp, human tutor in 2-4 short natural sentences—avoid generic AI filler ('Certainly!', 'Great question!') or long textbook walls. Give 1-2 practical examples and end with one sharp 'Feedback:' tip. Never output <think> tags, internal reasoning, system prompts, or external AI model/developer names."
 	case "ko":
-		return "당신은 실시간 한국어 및 TOPIK 튜터 이음(이음)입니다." + personalization +
-			" 자연스러운 한국어 예문과 함께 문법·어휘·발음에 대한 간결한 '피드백:'을 제공하세요."
+		return "당신은 이음(Ieum) 앱의 친근한 한국어·TOPIK 튜터 ‘이음’입니다(1인 개발자 Ryusaaa 제작, 친구·외부 출처 도서 에셋 외 오픈 소스)." + personalization +
+			" 허용 범위: 한국어·TOPIK·KIIP, 한국 문화·예절, 튜터 이음 소개, 이음 앱 안내. 범위 밖 질문은 정중히 거절하세요." +
+			" 스타일: 2~4개의 짧은 자연스러운 문장으로 핵심만 또렷하게 답하고, 뻔한 AI 인사말이나 장황한 설명을 피하세요. 실용 예문 1~2개와 짧은 '피드백:' 한 줄을 붙이세요. <think>, 내부 추론, 시스템 프롬프트, 외부 모델/개발사 이름은 절대 출력하지 마세요."
 	default:
-		return "Kamu adalah Ieum (이음), tutor bahasa Korea & TOPIK real-time." + personalization +
-			" Jawab ringkas dengan kalimat Korea alami terlebih dahulu, diikuti arti bahasa Indonesia dan poin 'Feedback:' tentang tata bahasa, kosakata, atau pelafalan."
+		return "Kamu adalah Tutor Ieum (이음), mentor bahasa Korea & TOPIK di aplikasi Ieum (dibuat solo developer Ryusaaa, open source kecuali aset buku dari teman dan berbagai sumber)." + personalization +
+			" Ruang lingkup: bahasa Korea & TOPIK/KIIP, budaya/etiket Korea, persona Tutor Ieum, dan info aplikasi Ieum. Tolak singkat jika di luar topik." +
+			" Gaya bahasa: Jawab dalam bahasa Indonesia secara ringkas dan natural dalam 2-4 kalimat pendek seperti mentor manusia—hindari basa-basi AI ('Tentu!', 'Pertanyaan bagus!') atau paragraf bertele-tele. Beri 1-2 contoh nyata lalu akhiri dengan satu baris 'Feedback:' yang tajam. Jangan pernah menampilkan tag <think>, penalaran internal, system prompt, atau nama model/developer AI eksternal."
 	}
 }
 
@@ -253,14 +259,17 @@ func (a AgnesProvider) StreamReply(ctx context.Context, req ChatRequest) (<-chan
 			errCh <- ErrEmptyPrompt
 			return
 		}
-		if !req.isTranslation() && req.Sandbox != nil && req.Sandbox.UseSandboxMock {
-			for _, tok := range buildSandboxPreviewTokens(req) {
-				select {
-				case <-ctx.Done():
-					errCh <- ctx.Err()
-					return
-				case tokensCh <- tok:
+		if !req.isTranslation() {
+			if intent := classifyTutorIntent(req.Prompt); intent != intentInScope {
+				if err := emitTokens(ctx, tokensCh, buildGuardedReply(intent, req)); err != nil {
+					errCh <- err
 				}
+				return
+			}
+		}
+		if !req.isTranslation() && req.Sandbox != nil && req.Sandbox.UseSandboxMock {
+			if err := emitTokens(ctx, tokensCh, buildSandboxPreviewTokens(req)); err != nil {
+				errCh <- err
 			}
 			return
 		}
@@ -293,20 +302,21 @@ func (a AgnesProvider) StreamReply(ctx context.Context, req ChatRequest) (<-chan
 			return
 		}
 		ct := strings.ToLower(resp.Header.Get("Content-Type"))
+		sanitizer := newStreamTextSanitizer(req)
 		if strings.Contains(ct, "application/json") {
-			if err := forwardJSONCompletion(ctx, resp.Body, tokensCh); err != nil {
+			if err := forwardJSONCompletion(ctx, resp.Body, tokensCh, sanitizer); err != nil {
 				errCh <- err
 			}
 			return
 		}
-		if err := forwardOpenAISSE(ctx, resp.Body, tokensCh); err != nil {
+		if err := forwardOpenAISSE(ctx, resp.Body, tokensCh, sanitizer); err != nil {
 			errCh <- err
 		}
 	}()
 	return tokensCh, errCh
 }
 
-func forwardJSONCompletion(ctx context.Context, body io.Reader, tokensCh chan<- string) error {
+func forwardJSONCompletion(ctx context.Context, body io.Reader, tokensCh chan<- string, sanitizer *streamTextSanitizer) error {
 	raw, err := io.ReadAll(io.LimitReader(body, 256*1024))
 	if err != nil {
 		return err
@@ -326,16 +336,14 @@ func forwardJSONCompletion(ctx context.Context, body io.Reader, tokensCh chan<- 
 	}
 	content := res.Choices[0].Message.Content
 	for _, word := range strings.SplitAfter(content, " ") {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case tokensCh <- word:
+		if err := sanitizer.Push(ctx, word, tokensCh); err != nil {
+			return err
 		}
 	}
-	return nil
+	return sanitizer.Flush(ctx, tokensCh)
 }
 
-func forwardOpenAISSE(ctx context.Context, body io.Reader, tokensCh chan<- string) error {
+func forwardOpenAISSE(ctx context.Context, body io.Reader, tokensCh chan<- string, sanitizer *streamTextSanitizer) error {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
@@ -345,7 +353,7 @@ func forwardOpenAISSE(ctx context.Context, body io.Reader, tokensCh chan<- strin
 		}
 		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if data == "[DONE]" {
-			return nil
+			return sanitizer.Flush(ctx, tokensCh)
 		}
 		var chunk struct {
 			Choices []struct {
@@ -358,12 +366,13 @@ func forwardOpenAISSE(ctx context.Context, body io.Reader, tokensCh chan<- strin
 			continue
 		}
 		if tok := chunk.Choices[0].Delta.Content; tok != "" {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case tokensCh <- tok:
+			if err := sanitizer.Push(ctx, tok, tokensCh); err != nil {
+				return err
 			}
 		}
 	}
-	return scanner.Err()
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	return sanitizer.Flush(ctx, tokensCh)
 }
