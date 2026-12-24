@@ -14,6 +14,7 @@ import (
 type SocialStore interface {
 	ListFriends(ctx context.Context, userID string) ([]repository.FriendView, error)
 	AddFriendByUsername(ctx context.Context, friendshipID string, requesterID string, rawUsername string) (repository.FriendView, error)
+	RespondFriendRequest(ctx context.Context, addresseeID string, rawUsername string, accept bool) (repository.FriendView, error)
 	ListFeedPosts(ctx context.Context, userID string) ([]repository.FeedPostView, error)
 	CreateFeedPost(ctx context.Context, postID string, authorID string, postType string, body string) (repository.FeedPostView, error)
 }
@@ -84,6 +85,38 @@ func (h *SocialHandler) AddFriend(w http.ResponseWriter, r *http.Request) {
 		h.hub.BroadcastToUsers([]string{friend.UserID}, SocialEvent{
 			Type:   "friend_sync",
 			SentAt: now,
+		})
+	}
+}
+
+func (h *SocialHandler) RespondFriend(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username string `json:"username"`
+		Action   string `json:"action"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	if req.Action != "accept" && req.Action != "decline" {
+		writeError(w, http.StatusBadRequest, "action must be accept or decline")
+		return
+	}
+	userID := UserIDFromContext(r.Context())
+	result, err := h.store.RespondFriendRequest(r.Context(), userID, req.Username, req.Action == "accept")
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "friend request not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to respond to friend request")
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+	if h.hub != nil {
+		h.hub.BroadcastToUsers([]string{userID, result.UserID}, SocialEvent{
+			Type:   "friend_sync",
+			SentAt: time.Now().UTC(),
 		})
 	}
 }

@@ -51,10 +51,31 @@ func (m *memorySocialStore) AddFriendByUsername(_ context.Context, _ string, _ s
 		DisplayName: "Minji",
 		Level:       4,
 		StreakDays:  9,
-		Status:      "accepted",
+		Status:      "pending",
+		Direction:   "outgoing",
 	}
 	m.friends = append(m.friends, friend)
 	return friend, nil
+}
+
+func (m *memorySocialStore) RespondFriendRequest(_ context.Context, _ string, rawUsername string, accept bool) (repository.FriendView, error) {
+	handle := strings.TrimPrefix(strings.ToLower(rawUsername), "@")
+	for i, f := range m.friends {
+		if strings.ToLower(f.Username) != handle {
+			continue
+		}
+		if accept {
+			m.friends[i].Status = "accepted"
+			m.friends[i].Direction = "friend"
+			return m.friends[i], nil
+		}
+		removed := m.friends[i]
+		removed.Status = "declined"
+		removed.Direction = "incoming"
+		m.friends = append(m.friends[:i], m.friends[i+1:]...)
+		return removed, nil
+	}
+	return repository.FriendView{}, repository.ErrNotFound
 }
 
 func (m *memorySocialStore) ListFeedPosts(_ context.Context, _ string) ([]repository.FeedPostView, error) {
@@ -113,6 +134,30 @@ func TestTutorSandboxAndSocialRoutes(t *testing.T) {
 	router.ServeHTTP(addRec, addReq)
 	if addRec.Code != http.StatusCreated {
 		t.Fatalf("POST friend = %d, body=%s", addRec.Code, addRec.Body.String())
+	}
+
+	badRespReq := httptest.NewRequest(http.MethodPost, "/v1/social/friends/respond", bytes.NewBufferString(`{"username":"minji_kr","action":"invalid"}`))
+	badRespReq.Header.Set("Authorization", "Bearer "+token)
+	badRespRec := httptest.NewRecorder()
+	router.ServeHTTP(badRespRec, badRespReq)
+	if badRespRec.Code != http.StatusBadRequest {
+		t.Fatalf("POST respond invalid = %d, want 400", badRespRec.Code)
+	}
+
+	acceptReq := httptest.NewRequest(http.MethodPost, "/v1/social/friends/respond", bytes.NewBufferString(`{"username":"minji_kr","action":"accept"}`))
+	acceptReq.Header.Set("Authorization", "Bearer "+token)
+	acceptRec := httptest.NewRecorder()
+	router.ServeHTTP(acceptRec, acceptReq)
+	if acceptRec.Code != http.StatusOK || !strings.Contains(acceptRec.Body.String(), `"accepted"`) {
+		t.Fatalf("POST respond accept = %d, body=%s", acceptRec.Code, acceptRec.Body.String())
+	}
+
+	declineReq := httptest.NewRequest(http.MethodPost, "/v1/social/friends/respond", bytes.NewBufferString(`{"username":"minji_kr","action":"decline"}`))
+	declineReq.Header.Set("Authorization", "Bearer "+token)
+	declineRec := httptest.NewRecorder()
+	router.ServeHTTP(declineRec, declineReq)
+	if declineRec.Code != http.StatusOK || !strings.Contains(declineRec.Body.String(), `"declined"`) {
+		t.Fatalf("POST respond decline = %d, body=%s", declineRec.Code, declineRec.Body.String())
 	}
 
 	feedReq := httptest.NewRequest(http.MethodPost, "/v1/social/feeds", bytes.NewBufferString(`{"post_type":"note","body":"Belajar 20 kosakata baru!"}`))

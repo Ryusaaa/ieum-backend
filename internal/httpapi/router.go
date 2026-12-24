@@ -94,6 +94,7 @@ func NewRouterWithDeps(deps RouterDeps) http.Handler {
 			if deps.SocialHandler != nil {
 				protected.Get("/social/friends", deps.SocialHandler.ListFriends)
 				protected.Post("/social/friends", deps.SocialHandler.AddFriend)
+				protected.Post("/social/friends/respond", deps.SocialHandler.RespondFriend)
 				protected.Get("/social/feeds", deps.SocialHandler.ListFeeds)
 				protected.Post("/social/feeds", deps.SocialHandler.CreateFeed)
 			}

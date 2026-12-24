@@ -22,6 +22,7 @@ type FriendView struct {
 	Level       int    `json:"level"`
 	StreakDays  int    `json:"streak_days"`
 	Status      string `json:"status"`
+	Direction   string `json:"direction"`
 }
 
 type FeedPostView struct {
@@ -37,10 +38,21 @@ type FeedPostView struct {
 func (s *PostgresStore) ListFriends(ctx context.Context, userID string) ([]FriendView, error) {
 	rows, err := s.pool.Query(
 		ctx,
-		`SELECT user_id, username, display_name, level, streak_days, status
+		`SELECT user_id, username, display_name, level, streak_days, status, direction
 		 FROM (
 		     SELECT DISTINCT ON (p.user_id)
-		            p.user_id, COALESCE(p.username, '') AS username, p.display_name, ps.level, ps.streak_days, f.status, f.updated_at
+		            p.user_id,
+		            COALESCE(p.username, '') AS username,
+		            p.display_name,
+		            ps.level,
+		            ps.streak_days,
+		            f.status,
+		            CASE
+		                WHEN f.status = 'accepted' THEN 'friend'
+		                WHEN f.addressee_id = $1 THEN 'incoming'
+		                ELSE 'outgoing'
+		            END AS direction,
+		            f.updated_at
 		     FROM friendships f
 		     JOIN profiles p ON p.user_id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END
 		     JOIN profile_stats ps ON ps.user_id = p.user_id
@@ -65,6 +77,7 @@ func (s *PostgresStore) ListFriends(ctx context.Context, userID string) ([]Frien
 			&item.Level,
 			&item.StreakDays,
 			&item.Status,
+			&item.Direction,
 		); err != nil {
 			return nil, err
 		}
@@ -100,14 +113,26 @@ func (s *PostgresStore) AddFriendByUsername(
 		return FriendView{}, ErrSelfFriend
 	}
 
+	var existingReq string
 	var existingStatus string
-	revErr := s.pool.QueryRow(
+	pairErr := s.pool.QueryRow(
 		ctx,
-		`SELECT status FROM friendships WHERE requester_id = $1 AND addressee_id = $2`,
-		targetID,
+		`SELECT requester_id::TEXT, status
+		 FROM friendships
+		 WHERE (requester_id = $1 AND addressee_id = $2)
+		    OR (requester_id = $2 AND addressee_id = $1)
+		 ORDER BY updated_at DESC
+		 LIMIT 1`,
 		requesterID,
-	).Scan(&existingStatus)
-	if revErr == nil {
+		targetID,
+	).Scan(&existingReq, &existingStatus)
+	if pairErr == nil && existingStatus == "accepted" {
+		view.UserID = targetID
+		view.Status = "accepted"
+		view.Direction = "friend"
+		return view, nil
+	}
+	if pairErr == nil && existingStatus == "pending" && existingReq == targetID {
 		_, err = s.pool.Exec(
 			ctx,
 			`UPDATE friendships
@@ -116,23 +141,94 @@ func (s *PostgresStore) AddFriendByUsername(
 			targetID,
 			requesterID,
 		)
-	} else {
-		_, err = s.pool.Exec(
-			ctx,
-			`INSERT INTO friendships (id, requester_id, addressee_id, status)
-			 VALUES ($1, $2, $3, 'accepted')
-			 ON CONFLICT (requester_id, addressee_id)
-			 DO UPDATE SET status = 'accepted', updated_at = NOW()`,
-			friendshipID,
-			requesterID,
-			targetID,
-		)
+		if err != nil {
+			return FriendView{}, err
+		}
+		view.UserID = targetID
+		view.Status = "accepted"
+		view.Direction = "friend"
+		return view, nil
 	}
+	_, err = s.pool.Exec(
+		ctx,
+		`INSERT INTO friendships (id, requester_id, addressee_id, status)
+		 VALUES ($1, $2, $3, 'pending')
+		 ON CONFLICT (requester_id, addressee_id)
+		 DO UPDATE SET updated_at = NOW()`,
+		friendshipID,
+		requesterID,
+		targetID,
+	)
 	if err != nil {
 		return FriendView{}, err
 	}
 	view.UserID = targetID
-	view.Status = "accepted"
+	view.Status = "pending"
+	view.Direction = "outgoing"
+	return view, nil
+}
+
+func (s *PostgresStore) RespondFriendRequest(
+	ctx context.Context,
+	addresseeID string,
+	rawUsername string,
+	accept bool,
+) (FriendView, error) {
+	handle := domain.NormalizeUsername(rawUsername)
+	var requesterID string
+	var view FriendView
+	err := s.pool.QueryRow(
+		ctx,
+		`SELECT p.user_id, COALESCE(p.username, ''), p.display_name, ps.level, ps.streak_days
+		 FROM profiles p
+		 JOIN profile_stats ps ON ps.user_id = p.user_id
+		 WHERE LOWER(p.username) = $1`,
+		handle,
+	).Scan(&requesterID, &view.Username, &view.DisplayName, &view.Level, &view.StreakDays)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return FriendView{}, ErrNotFound
+	}
+	if err != nil {
+		return FriendView{}, err
+	}
+
+	if accept {
+		tag, execErr := s.pool.Exec(
+			ctx,
+			`UPDATE friendships
+			 SET status = 'accepted', updated_at = NOW()
+			 WHERE requester_id = $1 AND addressee_id = $2 AND status = 'pending'`,
+			requesterID,
+			addresseeID,
+		)
+		if execErr != nil {
+			return FriendView{}, execErr
+		}
+		if tag.RowsAffected() == 0 {
+			return FriendView{}, ErrNotFound
+		}
+		view.UserID = requesterID
+		view.Status = "accepted"
+		view.Direction = "friend"
+		return view, nil
+	}
+
+	tag, execErr := s.pool.Exec(
+		ctx,
+		`DELETE FROM friendships
+		 WHERE requester_id = $1 AND addressee_id = $2 AND status = 'pending'`,
+		requesterID,
+		addresseeID,
+	)
+	if execErr != nil {
+		return FriendView{}, execErr
+	}
+	if tag.RowsAffected() == 0 {
+		return FriendView{}, ErrNotFound
+	}
+	view.UserID = requesterID
+	view.Status = "declined"
+	view.Direction = "incoming"
 	return view, nil
 }
 
