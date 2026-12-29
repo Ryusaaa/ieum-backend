@@ -17,6 +17,7 @@ type RouterDeps struct {
 	StatsHandler   *StatsHandler
 	SocialHandler  *SocialHandler
 	ContentHandler *ContentHandler
+	ImportHandler  *ImportHandler
 	JWTSecret      string
 }
 
@@ -102,6 +103,15 @@ func NewRouterWithDeps(deps RouterDeps) http.Handler {
 				protected.Get("/content/books", deps.ContentHandler.ListBooks)
 				protected.Get("/content/books/{slug}", deps.ContentHandler.GetBook)
 				protected.Get("/content/books/{slug}/items", deps.ContentHandler.ListBookItems)
+			}
+			if deps.ImportHandler != nil {
+				protected.Get("/content/imports", deps.ImportHandler.ListImports)
+				protected.Post("/content/imports", deps.ImportHandler.CreateImport)
+				protected.Get("/content/imports/{id}", deps.ImportHandler.GetImport)
+				protected.Get("/content/imports/{id}/review", deps.ImportHandler.ListReviewItems)
+				protected.Patch("/content/imports/{id}/items/{item_key}", deps.ImportHandler.PatchReviewItem)
+				protected.Post("/content/imports/{id}/publish", deps.ImportHandler.PublishImport)
+				protected.Delete("/content/imports/{id}", deps.ImportHandler.CancelImport)
 			}
 		})
 	})

@@ -57,6 +57,8 @@ func run() error {
 		)
 	}
 	socialHub := httpapi.NewSocialHub()
+	importHandler := httpapi.NewImportHandler(store, cfg.ContentAllowedUserIDs, cfg.ContentRateLimitPerMin)
+	defer importHandler.Close()
 	router := httpapi.NewRouterWithDeps(httpapi.RouterDeps{
 		Pinger:         pool,
 		AuthHandler:    httpapi.NewAuthHandler(authService),
@@ -67,6 +69,7 @@ func run() error {
 		StatsHandler:   httpapi.NewStatsHandler(store),
 		SocialHandler:  httpapi.NewSocialHandlerWithHub(store, socialHub, cfg.JWTSecret),
 		ContentHandler: httpapi.NewContentHandler(store, cfg.ContentAllowedUserIDs, cfg.ContentRateLimitPerMin),
+		ImportHandler:  importHandler,
 		JWTSecret:      cfg.JWTSecret,
 	})
 
