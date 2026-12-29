@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
+	"github.com/Ryusaaa/ieum-backend/internal/auth"
 	"github.com/Ryusaaa/ieum-backend/internal/config"
 	"github.com/Ryusaaa/ieum-backend/internal/database"
 	"github.com/Ryusaaa/ieum-backend/internal/domain"
@@ -46,6 +48,9 @@ func run() error {
 
 	store := repository.NewPostgresStore(pool)
 	authService := service.NewAuthService(store, cfg.JWTSecret, cfg.AccessTTL, cfg.RefreshTTL)
+	if googleClientID := strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")); googleClientID != "" {
+		authService.EnableGoogleAuth(auth.NewJWKSGoogleVerifier(googleClientID), store)
+	}
 	profileService := service.NewProfileService(store)
 	srsService := service.NewSRSService(store, domain.SM2Scheduler{})
 	var tutorProvider tutor.Provider = tutor.FakeProvider{}

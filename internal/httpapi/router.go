@@ -61,6 +61,8 @@ func NewRouterWithDeps(deps RouterDeps) http.Handler {
 			v1.Post("/auth/login", deps.AuthHandler.Login)
 			v1.Post("/auth/refresh", deps.AuthHandler.Refresh)
 			v1.Post("/auth/logout", deps.AuthHandler.Logout)
+			v1.Post("/auth/google", deps.AuthHandler.GoogleLogin)
+			v1.Post("/auth/google/link", deps.AuthHandler.GoogleLink)
 		}
 		if deps.SRSHandler != nil {
 			v1.Get("/vocab", deps.SRSHandler.ListVocab)
@@ -87,6 +89,9 @@ func NewRouterWithDeps(deps RouterDeps) http.Handler {
 				protected.Post("/tutor/stream", deps.TutorHandler.Stream)
 				protected.Post("/tutor/turns", deps.TutorHandler.Turns)
 				protected.Get("/tutor/quota", deps.TutorHandler.GetQuota)
+				protected.Post("/tutor/voice/sessions", deps.TutorHandler.CreateVoiceSession)
+				protected.Post("/tutor/voice/sessions/{id}/events", deps.TutorHandler.RecordVoiceSessionEvent)
+				protected.Delete("/tutor/voice/sessions/{id}", deps.TutorHandler.CloseVoiceSession)
 				protected.Get("/tutor/sandbox", deps.TutorHandler.GetSandbox)
 				protected.Put("/tutor/sandbox", deps.TutorHandler.UpdateSandbox)
 				protected.Post("/tutor/sandbox/preview", deps.TutorHandler.PreviewSandbox)

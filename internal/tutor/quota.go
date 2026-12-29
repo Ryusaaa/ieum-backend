@@ -154,6 +154,34 @@ func (q *QuotaTracker) RecordCascadeSeconds(userID string, seconds int) {
 	usage.cascadeSeconds += seconds
 }
 
+func (q *QuotaTracker) AllowPremiumSession(userID string) (bool, int, string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	now := q.now().UTC()
+	q.rollMonthLocked(now)
+
+	if q.cfg.MonthlyBudgetUSD > 0 && q.monthlySpend >= q.cfg.MonthlyBudgetUSD*budgetDisablePremiumRatio {
+		return false, secondsUntilNextDay(now), "premium_budget_threshold_reached"
+	}
+
+	usage := q.userLocked(userID, now)
+	if q.cfg.PremiumMinutesPerDay > 0 && usage.premiumSeconds >= q.cfg.PremiumMinutesPerDay*60 {
+		return false, secondsUntilNextDay(now), "daily_premium_quota_exceeded"
+	}
+	return true, 0, ""
+}
+
+func (q *QuotaTracker) RecordPremiumSeconds(userID string, seconds int) {
+	if seconds <= 0 {
+		return
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	now := q.now().UTC()
+	usage := q.userLocked(userID, now)
+	usage.premiumSeconds += seconds
+}
+
 func (q *QuotaTracker) RecordSpendUSD(amount float64) {
 	if amount <= 0 {
 		return

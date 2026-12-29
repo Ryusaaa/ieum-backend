@@ -409,6 +409,10 @@ func partialSuffixLen(s string, tag string) int {
 	return 0
 }
 
+func ClassifyTranscriptViolation(transcript string) bool {
+	return classifyTutorIntent(transcript) == intentOutOfScope
+}
+
 func hasReasoningLeak(text string) bool {
 	lower := strings.ToLower(text)
 	return containsAny(

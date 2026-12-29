@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/Ryusaaa/ieum-backend/internal/tutor"
@@ -18,10 +19,12 @@ type TutorSandboxStore interface {
 }
 
 type TutorHandler struct {
-	provider tutor.Provider
-	router   tutor.Router
-	sandbox  TutorSandboxStore
-	quota    *tutor.QuotaTracker
+	provider      tutor.Provider
+	router        tutor.Router
+	sandbox       TutorSandboxStore
+	quota         *tutor.QuotaTracker
+	voiceOnce     sync.Once
+	voiceSessions *voiceSessionRegistry
 }
 
 func NewTutorHandler(provider tutor.Provider) *TutorHandler {

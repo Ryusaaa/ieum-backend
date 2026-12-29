@@ -123,3 +123,88 @@ func TestTutorTurnsReturns429WhenQuotaExceeded(t *testing.T) {
 		t.Fatalf("expected 429 with Retry-After, got %d (Retry-After=%q)", rec2.Code, rec2.Header().Get("Retry-After"))
 	}
 }
+
+type stubRealtimeProvider struct {
+	closed bool
+}
+
+func (s *stubRealtimeProvider) CreateSession(_ context.Context, _ tutor.VoiceSessionRequest) (tutor.VoiceSession, error) {
+	return tutor.VoiceSession{
+		SessionID:  "vs-1",
+		Transport:  "websocket",
+		Token:      "ephemeral-tok",
+		MaxSeconds: 900,
+		ExpiresAt:  time.Now().UTC().Add(10 * time.Minute),
+	}, nil
+}
+
+func (s *stubRealtimeProvider) CloseSession(_ context.Context, _ string) (tutor.VoiceUsage, error) {
+	s.closed = true
+	return tutor.VoiceUsage{ActiveSeconds: 120, CostUSD: 0.03}, nil
+}
+
+func TestVoiceSessionsLifecycleAndGuardrailTermination(t *testing.T) {
+	secret := "voice-session-secret"
+	u1Token, _ := auth.SignAccessToken("11111111-1111-1111-1111-111111111111", secret, time.Hour, time.Now())
+	u2Token, _ := auth.SignAccessToken("22222222-2222-2222-2222-222222222222", secret, time.Hour, time.Now())
+
+	noRealtimeHandler := NewTutorHandlerWithRouter(tutor.NewStaticRouter(tutor.FakeProvider{}), nil, nil)
+	noRealtimeRouter := NewRouterWithDeps(RouterDeps{TutorHandler: noRealtimeHandler, JWTSecret: secret})
+	unavailRec := httptest.NewRecorder()
+	unavailReq := httptest.NewRequest(http.MethodPost, "/v1/tutor/voice/sessions", strings.NewReader(`{"language":"id"}`))
+	unavailReq.Header.Set("Authorization", "Bearer "+u1Token)
+	noRealtimeRouter.ServeHTTP(unavailRec, unavailReq)
+	if unavailRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 when realtime unconfigured, got %d", unavailRec.Code)
+	}
+
+	rt := &stubRealtimeProvider{}
+	router := tutor.StaticRouter{
+		DefaultText:    []tutor.TextProvider{tutor.FakeProvider{}},
+		RealtimeChains: map[tutor.Tier][]tutor.RealtimeProvider{tutor.TierPremium: {rt}},
+	}
+	quota := tutor.NewQuotaTracker(tutor.DefaultQuotaConfig())
+	handler := NewTutorHandlerWithRouter(router, nil, quota)
+	httpRouter := NewRouterWithDeps(RouterDeps{TutorHandler: handler, JWTSecret: secret})
+
+	createRec := httptest.NewRecorder()
+	createReq := httptest.NewRequest(http.MethodPost, "/v1/tutor/voice/sessions", strings.NewReader(`{"language":"ko"}`))
+	createReq.Header.Set("Authorization", "Bearer "+u1Token)
+	httpRouter.ServeHTTP(createRec, createReq)
+	if createRec.Code != http.StatusCreated || !strings.Contains(createRec.Body.String(), `"max_seconds":600`) {
+		t.Fatalf("expected 201 clamped max_seconds=600, got %d %s", createRec.Code, createRec.Body.String())
+	}
+
+	dupRec := httptest.NewRecorder()
+	dupReq := httptest.NewRequest(http.MethodPost, "/v1/tutor/voice/sessions", strings.NewReader(`{"language":"ko"}`))
+	dupReq.Header.Set("Authorization", "Bearer "+u1Token)
+	httpRouter.ServeHTTP(dupRec, dupReq)
+	if dupRec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 for concurrent voice session, got %d", dupRec.Code)
+	}
+
+	forbiddenRec := httptest.NewRecorder()
+	forbiddenReq := httptest.NewRequest(http.MethodDelete, "/v1/tutor/voice/sessions/vs-1", nil)
+	forbiddenReq.Header.Set("Authorization", "Bearer "+u2Token)
+	httpRouter.ServeHTTP(forbiddenRec, forbiddenReq)
+	if forbiddenRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for wrong owner, got %d", forbiddenRec.Code)
+	}
+
+	for i := 0; i < 3; i++ {
+		evRec := httptest.NewRecorder()
+		evReq := httptest.NewRequest(
+			http.MethodPost,
+			"/v1/tutor/voice/sessions/vs-1/events",
+			strings.NewReader(`{"role":"user","transcript":"bitcoin forex trading","active_seconds":30}`),
+		)
+		evReq.Header.Set("Authorization", "Bearer "+u1Token)
+		httpRouter.ServeHTTP(evRec, evReq)
+		if i == 2 && !strings.Contains(evRec.Body.String(), `"terminated"`) {
+			t.Fatalf("expected termination on 3rd violation, got %s", evRec.Body.String())
+		}
+	}
+	if !rt.closed {
+		t.Fatal("expected realtime provider session closed after violation termination")
+	}
+}
