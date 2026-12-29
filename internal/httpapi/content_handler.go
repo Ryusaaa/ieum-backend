@@ -32,7 +32,7 @@ const (
 )
 
 type ContentStore interface {
-	ListAccessibleContentBooks(ctx context.Context, includePrivate bool) ([]domain.ContentBook, error)
+	ListAccessibleContentBooks(ctx context.Context, userID string, includeAllPrivate bool) ([]domain.ContentBook, error)
 	GetContentBookBySlug(ctx context.Context, slug string) (domain.ContentBook, error)
 	ListContentItemsPage(
 		ctx context.Context,
@@ -43,6 +43,7 @@ type ContentStore interface {
 		itemType string,
 		chapter string,
 	) ([]domain.ContentItem, bool, error)
+	ListRemovedItemKeys(ctx context.Context, bookID string, sinceVersion int) ([]string, error)
 }
 
 type contentItemsQuery struct {
@@ -163,7 +164,7 @@ func (h *ContentHandler) ListBooks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	includePrivate := h.isAllowed(userID)
-	books, err := h.store.ListAccessibleContentBooks(r.Context(), includePrivate)
+	books, err := h.store.ListAccessibleContentBooks(r.Context(), userID, includePrivate)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load content books")
 		return
@@ -172,7 +173,7 @@ func (h *ContentHandler) ListBooks(w http.ResponseWriter, r *http.Request) {
 		books = make([]domain.ContentBook, 0)
 	}
 
-	etag := buildBooksCatalogETag(includePrivate, books)
+	etag := buildBooksCatalogETag(userID, includePrivate, books)
 	setContentCacheHeaders(w, etag)
 	if ifNoneMatchMatches(r.Header.Get("If-None-Match"), etag) {
 		w.WriteHeader(http.StatusNotModified)
@@ -240,10 +241,19 @@ func (h *ContentHandler) ListBookItems(w http.ResponseWriter, r *http.Request) {
 	if len(safeItems) > 0 {
 		nextAfter = safeItems[len(safeItems)-1].Position
 	}
+	var removed []string
+	if query.sinceVersion > 0 && query.after == 0 {
+		removed, err = h.store.ListRemovedItemKeys(r.Context(), book.ID, query.sinceVersion)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load removed items")
+			return
+		}
+	}
 	page := domain.ContentItemsPage{
 		BookSlug:    book.Slug,
 		BookVersion: book.Version,
 		Items:       safeItems,
+		Removed:     removed,
 		NextAfter:   nextAfter,
 		HasMore:     hasMore,
 	}
@@ -265,7 +275,7 @@ func (h *ContentHandler) loadAuthorizedBook(
 		writeError(w, http.StatusInternalServerError, "failed to load content book")
 		return domain.ContentBook{}, false
 	}
-	if book.Visibility != domain.VisibilityPublic && !h.isAllowed(userID) {
+	if book.Visibility != domain.VisibilityPublic && book.OwnerID != userID && !h.isAllowed(userID) {
 		writeError(w, http.StatusForbidden, "forbidden: private book access denied")
 		return domain.ContentBook{}, false
 	}
@@ -342,9 +352,9 @@ func setContentCacheHeaders(w http.ResponseWriter, etag string) {
 	w.Header().Set("Vary", contentVaryHeader)
 }
 
-func buildBooksCatalogETag(includePrivate bool, books []domain.ContentBook) string {
+func buildBooksCatalogETag(userID string, includePrivate bool, books []domain.ContentBook) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "catalog:%t", includePrivate)
+	fmt.Fprintf(&b, "catalog:%s:%t", userID, includePrivate)
 	for _, book := range books {
 		fmt.Fprintf(&b, "|%s:%d:%d:%d", book.Slug, book.Version, book.ItemCount, book.UpdatedAt.UnixNano())
 	}

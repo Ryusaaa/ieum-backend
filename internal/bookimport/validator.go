@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -72,6 +71,27 @@ func ContentHash(itemType string, payload []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func ComputeItemKey(itemType string, chapter string, keyText string) string {
+	raw := itemType + "|" + NormalizeText(chapter) + "|" + NormalizeText(keyText)
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:16])
+}
+
+func candidateKeyText(candidate CandidateItem) string {
+	switch payload := candidate.Payload.(type) {
+	case VocabCardPayload:
+		return payload.Korean
+	case MultipleChoicePayload:
+		return payload.Prompt
+	case GrammarPayload:
+		return payload.Pattern
+	case ReadingPayload:
+		return payload.Title
+	default:
+		return ""
+	}
+}
+
 func BuildValidatedItems(
 	bookID string,
 	bookSlug string,
@@ -86,6 +106,7 @@ func BuildValidatedItems(
 		},
 	}
 	seenOKHashes := make(map[string]bool)
+	seenItemKeys := make(map[string]int)
 	items := make([]domain.ContentItem, 0, len(candidates))
 
 	for _, candidate := range candidates {
@@ -108,9 +129,16 @@ func BuildValidatedItems(
 		}
 
 		position := len(items) + 1
+		baseKey := ComputeItemKey(candidate.Type, candidate.Chapter, candidateKeyText(candidate))
+		seenItemKeys[baseKey]++
+		itemKey := baseKey
+		if seenItemKeys[baseKey] > 1 {
+			itemKey = fmt.Sprintf("%s#%d", baseKey, seenItemKeys[baseKey])
+		}
 		items = append(items, domain.ContentItem{
-			ID:          DeterministicUUID(bookSlug + ":" + strconv.Itoa(position)),
+			ID:          DeterministicUUID(bookSlug + ":" + itemKey),
 			BookID:      bookID,
+			ItemKey:     itemKey,
 			Chapter:     NormalizeText(candidate.Chapter),
 			Position:    position,
 			Type:        candidate.Type,

@@ -195,4 +195,16 @@ func TestParseReaderDeterministicIDs(t *testing.T) {
 	if first.Items[0].ID != second.Items[0].ID || first.Items[0].ContentHash != second.Items[0].ContentHash {
 		t.Fatalf("expected deterministic item ID and content hash")
 	}
+	if first.Items[0].ItemKey == "" {
+		t.Fatalf("expected non-empty item_key")
+	}
+
+	updatedSample := "# 명 사\n가계부 family budget\n"
+	updated, err := ParseReader(spec, domain.VisibilityPrivate, strings.NewReader(updatedSample))
+	if err != nil {
+		t.Fatalf("updated ParseReader failed: %v", err)
+	}
+	if updated.Items[0].ItemKey != first.Items[0].ItemKey {
+		t.Fatalf("expected stable item_key across meaning edit, got %s vs %s", updated.Items[0].ItemKey, first.Items[0].ItemKey)
+	}
 }
