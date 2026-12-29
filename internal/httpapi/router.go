@@ -85,6 +85,8 @@ func NewRouterWithDeps(deps RouterDeps) http.Handler {
 			}
 			if deps.TutorHandler != nil {
 				protected.Post("/tutor/stream", deps.TutorHandler.Stream)
+				protected.Post("/tutor/turns", deps.TutorHandler.Turns)
+				protected.Get("/tutor/quota", deps.TutorHandler.GetQuota)
 				protected.Get("/tutor/sandbox", deps.TutorHandler.GetSandbox)
 				protected.Put("/tutor/sandbox", deps.TutorHandler.UpdateSandbox)
 				protected.Post("/tutor/sandbox/preview", deps.TutorHandler.PreviewSandbox)

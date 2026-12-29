@@ -56,6 +56,8 @@ func run() error {
 			os.Getenv("AI_MODEL"),
 		)
 	}
+	tutorRouter := tutor.NewEnvRouter(tutorProvider)
+	tutorQuota := tutor.NewQuotaTracker(tutor.LoadQuotaConfigFromEnv())
 	socialHub := httpapi.NewSocialHub()
 	importHandler := httpapi.NewImportHandler(store, cfg.ContentAllowedUserIDs, cfg.ContentRateLimitPerMin)
 	defer importHandler.Close()
@@ -65,7 +67,7 @@ func run() error {
 		ProfileHandler: httpapi.NewProfileHandler(profileService),
 		SRSHandler:     httpapi.NewSRSHandler(srsService),
 		TopikHandler:   httpapi.NewTopikHandler(store),
-		TutorHandler:   httpapi.NewTutorHandlerWithSandbox(tutorProvider, store),
+		TutorHandler:   httpapi.NewTutorHandlerWithRouter(tutorRouter, store, tutorQuota),
 		StatsHandler:   httpapi.NewStatsHandler(store),
 		SocialHandler:  httpapi.NewSocialHandlerWithHub(store, socialHub, cfg.JWTSecret),
 		ContentHandler: httpapi.NewContentHandler(store, cfg.ContentAllowedUserIDs, cfg.ContentRateLimitPerMin),
