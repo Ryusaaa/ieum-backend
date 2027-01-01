@@ -61,6 +61,14 @@ func openIsolatedContentStore(t *testing.T) *PostgresStore {
 
 func applyContentMigrationUp(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	t.Helper()
+	raw1, err := fs.ReadFile(migrations.Files, "00001_init_users_profiles.sql")
+	if err != nil {
+		t.Fatalf("read migration 00001: %v", err)
+	}
+	upSQL1 := strings.Split(string(raw1), "-- +goose Down")[0]
+	if _, err := pool.Exec(ctx, upSQL1); err != nil {
+		t.Fatalf("apply migration 00001: %v", err)
+	}
 	raw8, err := fs.ReadFile(migrations.Files, "00008_content_books_and_items.sql")
 	if err != nil {
 		t.Fatalf("read migration 00008: %v", err)
