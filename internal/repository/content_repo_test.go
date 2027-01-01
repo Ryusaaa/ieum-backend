@@ -110,6 +110,7 @@ func TestContentRepositoryUpsertAccessAndPagination(t *testing.T) {
 		Position:    1,
 		Type:        domain.ItemTypeVocabCard,
 		Payload:     json.RawMessage(`{"hangul":"가계부","meaning_en":"household ledger"}`),
+		ItemKey:     "item-1",
 		ContentHash: sha256Hex("item-1"),
 		Status:      domain.ItemStatusOK,
 	}
@@ -118,6 +119,7 @@ func TestContentRepositoryUpsertAccessAndPagination(t *testing.T) {
 		Position:    2,
 		Type:        domain.ItemTypeMultipleChoice,
 		Payload:     json.RawMessage(`{"prompt_ko":"맞는 것을 고르세요.","options":["가","나"],"answer_index":0}`),
+		ItemKey:     "item-2",
 		ContentHash: sha256Hex("item-2"),
 		Status:      domain.ItemStatusOK,
 	}
@@ -126,6 +128,7 @@ func TestContentRepositoryUpsertAccessAndPagination(t *testing.T) {
 		Position:    3,
 		Type:        domain.ItemTypeGrammar,
 		Payload:     json.RawMessage(`{"review_reason":"missing_answer_key"}`),
+		ItemKey:     "item-3",
 		ContentHash: sha256Hex("item-3-review"),
 		Status:      domain.ItemStatusNeedsReview,
 	}
@@ -160,6 +163,7 @@ func TestContentRepositoryUpsertAccessAndPagination(t *testing.T) {
 		Position:    4,
 		Type:        domain.ItemTypeReading,
 		Payload:     json.RawMessage(`{"title_ko":"문화","body_ko":"한국 문화입니다."}`),
+		ItemKey:     "item-4",
 		ContentHash: sha256Hex("item-4-v2"),
 		Status:      domain.ItemStatusOK,
 	}
