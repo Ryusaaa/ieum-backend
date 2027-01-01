@@ -183,6 +183,7 @@ func TestContentRepositoryUpsertAccessAndPagination(t *testing.T) {
 		Kind:           domain.BookKindVocab,
 		Level:          domain.BookLevelTopik1,
 		Visibility:     domain.VisibilityPublic,
+		RightsBasis:    domain.RightsBasisOpenLicense,
 	}
 	if _, err := store.UpsertContentBook(ctx, publicBook, []domain.ContentItem{item1}); err != nil {
 		t.Fatalf("upsert public book: %v", err)
