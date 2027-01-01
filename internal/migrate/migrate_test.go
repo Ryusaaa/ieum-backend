@@ -153,8 +153,8 @@ func TestMigrationsUpAndDownAgainstPostgres(t *testing.T) {
 
 	if _, err := pool.Exec(
 		ctx,
-		`INSERT INTO content_items (id, book_id, chapter, position, type, payload, content_hash, status, version)
-		 VALUES ($1, $2, $3, 1, $4, $5::jsonb, $6, 'ok', 1)`,
+		`INSERT INTO content_items (id, book_id, chapter, position, type, payload, content_hash, status, version, item_key)
+		 VALUES ($1, $2, $3, 1, $4, $5::jsonb, $6, 'ok', 1, 'ch1-item-1')`,
 		"66666666-6666-6666-6666-666666666666",
 		bookID,
 		"Ch 1",
