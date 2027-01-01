@@ -84,6 +84,10 @@ type StripStats struct {
 type VocabCardPayload struct {
 	Korean       string `json:"korean"`
 	Meaning      string `json:"meaning"`
+	MeaningID    string `json:"meaning_id,omitempty"`
+	Romanization string `json:"romanization,omitempty"`
+	Example      string `json:"example,omitempty"`
+	Translation  string `json:"translation,omitempty"`
 	POS          string `json:"pos,omitempty"`
 	ReviewReason string `json:"review_reason,omitempty"`
 }

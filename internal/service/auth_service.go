@@ -12,9 +12,17 @@ import (
 )
 
 var (
-	ErrInvalidCredentials = errors.New("invalid email or password")
-	ErrInvalidEmail       = errors.New("valid email is required")
+	ErrInvalidCredentials  = errors.New("invalid email or password")
+	ErrInvalidEmail        = errors.New("valid email is required")
+	ErrGoogleLinkRequired  = errors.New("link_required")
+	ErrGoogleNotConfigured = errors.New("google sign-in not configured")
 )
+
+type GoogleIdentityStore interface {
+	FindUserByAuthIdentity(ctx context.Context, provider string, subject string) (repository.UserRecord, error)
+	LinkAuthIdentity(ctx context.Context, provider string, subject string, userID string) error
+	CreateGoogleUserWithProfile(ctx context.Context, user repository.UserRecord, profile domain.Profile, subject string) (domain.Profile, error)
+}
 
 type AuthStore interface {
 	CreateUserWithProfile(ctx context.Context, user repository.UserRecord, profile domain.Profile) (domain.Profile, error)
@@ -45,11 +53,13 @@ type AuthResult struct {
 }
 
 type AuthService struct {
-	store      AuthStore
-	jwtSecret  string
-	accessTTL  time.Duration
-	refreshTTL time.Duration
-	now        func() time.Time
+	store          AuthStore
+	googleVerifier auth.GoogleTokenVerifier
+	googleStore    GoogleIdentityStore
+	jwtSecret      string
+	accessTTL      time.Duration
+	refreshTTL     time.Duration
+	now            func() time.Time
 }
 
 func NewAuthService(
@@ -65,6 +75,14 @@ func NewAuthService(
 		refreshTTL: refreshTTL,
 		now:        time.Now,
 	}
+}
+
+func (s *AuthService) EnableGoogleAuth(
+	verifier auth.GoogleTokenVerifier,
+	identityStore GoogleIdentityStore,
+) {
+	s.googleVerifier = verifier
+	s.googleStore = identityStore
 }
 
 func (s *AuthService) Register(ctx context.Context, in RegisterInput) (AuthResult, error) {
@@ -126,8 +144,112 @@ func (s *AuthService) Login(ctx context.Context, email string, password string) 
 	if err != nil {
 		return AuthResult{}, ErrInvalidCredentials
 	}
-	if !auth.VerifyPassword(password, user.PasswordHash) {
+	if strings.TrimSpace(user.PasswordHash) == "" || !auth.VerifyPassword(password, user.PasswordHash) {
 		return AuthResult{}, ErrInvalidCredentials
+	}
+	profile, err := s.store.GetProfile(ctx, user.ID)
+	if err != nil {
+		return AuthResult{}, err
+	}
+	tokens, err := s.issueTokens(ctx, user.ID)
+	if err != nil {
+		return AuthResult{}, err
+	}
+	return AuthResult{Tokens: tokens, Profile: profile}, nil
+}
+
+func (s *AuthService) LoginWithGoogle(ctx context.Context, idToken string) (AuthResult, error) {
+	if s.googleVerifier == nil || s.googleStore == nil {
+		return AuthResult{}, ErrGoogleNotConfigured
+	}
+	claims, err := s.googleVerifier.Verify(ctx, idToken)
+	if err != nil {
+		return AuthResult{}, err
+	}
+
+	if existing, err := s.googleStore.FindUserByAuthIdentity(ctx, "google", claims.Subject); err == nil {
+		profile, err := s.store.GetProfile(ctx, existing.ID)
+		if err != nil {
+			return AuthResult{}, err
+		}
+		tokens, err := s.issueTokens(ctx, existing.ID)
+		if err != nil {
+			return AuthResult{}, err
+		}
+		return AuthResult{Tokens: tokens, Profile: profile}, nil
+	} else if !errors.Is(err, repository.ErrNotFound) {
+		return AuthResult{}, err
+	}
+
+	if _, err := s.store.FindUserByEmail(ctx, claims.Email); err == nil {
+		return AuthResult{}, ErrGoogleLinkRequired
+	} else if !errors.Is(err, repository.ErrNotFound) {
+		return AuthResult{}, err
+	}
+
+	if !claims.EmailVerified {
+		return AuthResult{}, auth.ErrGoogleEmailUnverified
+	}
+
+	userID, err := auth.NewUUID()
+	if err != nil {
+		return AuthResult{}, err
+	}
+	displayName := claims.Name
+	if displayName == "" {
+		displayName = strings.Split(claims.Email, "@")[0]
+	}
+	shortID := strings.ReplaceAll(userID, "-", "")
+	if len(shortID) > 4 {
+		shortID = shortID[:4]
+	}
+	username := domain.NormalizeUsername(strings.Split(claims.Email, "@")[0]) + "_" + shortID
+	avatar := domain.DefaultAvatarConfig()
+
+	profile, err := s.googleStore.CreateGoogleUserWithProfile(
+		ctx,
+		repository.UserRecord{ID: userID, Email: claims.Email},
+		domain.Profile{
+			UserID:            userID,
+			Username:          username,
+			DisplayName:       displayName,
+			TargetTopikLevel:  1,
+			PreferredLanguage: "id",
+			AvatarConfig:      avatar,
+		},
+		claims.Subject,
+	)
+	if err != nil {
+		return AuthResult{}, err
+	}
+	tokens, err := s.issueTokens(ctx, userID)
+	if err != nil {
+		return AuthResult{}, err
+	}
+	return AuthResult{Tokens: tokens, Profile: profile}, nil
+}
+
+func (s *AuthService) LinkGoogleAccount(
+	ctx context.Context,
+	idToken string,
+	password string,
+) (AuthResult, error) {
+	if s.googleVerifier == nil || s.googleStore == nil {
+		return AuthResult{}, ErrGoogleNotConfigured
+	}
+	claims, err := s.googleVerifier.Verify(ctx, idToken)
+	if err != nil {
+		return AuthResult{}, err
+	}
+	user, err := s.store.FindUserByEmail(ctx, claims.Email)
+	if err != nil {
+		return AuthResult{}, ErrInvalidCredentials
+	}
+	if strings.TrimSpace(user.PasswordHash) == "" || !auth.VerifyPassword(password, user.PasswordHash) {
+		return AuthResult{}, ErrInvalidCredentials
+	}
+	if err := s.googleStore.LinkAuthIdentity(ctx, "google", claims.Subject, user.ID); err != nil {
+		return AuthResult{}, err
 	}
 	profile, err := s.store.GetProfile(ctx, user.ID)
 	if err != nil {

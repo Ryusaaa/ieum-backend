@@ -18,17 +18,19 @@ import (
 )
 
 type memoryContentStore struct {
-	books map[string]domain.ContentBook
-	items map[string][]domain.ContentItem
+	books   map[string]domain.ContentBook
+	items   map[string][]domain.ContentItem
+	removed map[string][]string
 }
 
 func (m *memoryContentStore) ListAccessibleContentBooks(
 	_ context.Context,
-	includePrivate bool,
+	userID string,
+	includeAllPrivate bool,
 ) ([]domain.ContentBook, error) {
 	result := make([]domain.ContentBook, 0, len(m.books))
 	for _, book := range m.books {
-		if !includePrivate && book.Visibility != domain.VisibilityPublic {
+		if !includeAllPrivate && book.Visibility != domain.VisibilityPublic && book.OwnerID != userID {
 			continue
 		}
 		result = append(result, book)
@@ -85,6 +87,14 @@ func (m *memoryContentStore) ListContentItemsPage(
 		matched = matched[:limit]
 	}
 	return matched, hasMore, nil
+}
+
+func (m *memoryContentStore) ListRemovedItemKeys(
+	_ context.Context,
+	bookID string,
+	sinceVersion int,
+) ([]string, error) {
+	return m.removed[bookID], nil
 }
 
 func newContentTestFixture(rateLimitPerMin int) (http.Handler, string, string, string) {
@@ -412,5 +422,103 @@ func TestContentRateLimitEnforcement(t *testing.T) {
 
 	if okCount != 3 || tooManyCount != 3 {
 		t.Fatalf("expected 3 OK and 3 429 responses, got ok=%d 429=%d", okCount, tooManyCount)
+	}
+}
+
+func TestContentPrivateOwnerScopingAndRemovedTombstones(t *testing.T) {
+	secret := "owner-test-secret"
+	ownerID := "33333333-3333-4333-8333-333333333333"
+	otherID := "44444444-4444-4444-8444-444444444444"
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+
+	store := &memoryContentStore{
+		books: map[string]domain.ContentBook{
+			"owner_private": {
+				ID:          "book-owner-1",
+				Slug:        "owner_private",
+				Title:       "Owner Private Book",
+				Kind:        domain.BookKindVocab,
+				Level:       domain.BookLevelBasic,
+				Visibility:  domain.VisibilityPrivate,
+				OwnerID:     ownerID,
+				RightsBasis: domain.RightsBasisPersonalUse,
+				Version:     2,
+				ItemCount:   1,
+				UpdatedAt:   now,
+			},
+		},
+		items: map[string][]domain.ContentItem{
+			"book-owner-1": {
+				{
+					ID:       "item-1",
+					BookID:   "book-owner-1",
+					ItemKey:  "key-1",
+					Chapter:  "1과",
+					Position: 1,
+					Type:     domain.ItemTypeVocabCard,
+					Payload:  json.RawMessage(`{"korean":"학교","meaning":"school"}`),
+					Status:   domain.ItemStatusOK,
+					Version:  2,
+				},
+			},
+		},
+		removed: map[string][]string{
+			"book-owner-1": {"key-deleted"},
+		},
+	}
+
+	router := NewRouterWithDeps(RouterDeps{
+		ContentHandler: NewContentHandler(store, nil, 60),
+		JWTSecret:      secret,
+	})
+	ownerToken, _ := auth.SignAccessToken(ownerID, secret, 15*time.Minute, time.Now())
+	otherToken, _ := auth.SignAccessToken(otherID, secret, 15*time.Minute, time.Now())
+
+	reqOther := httptest.NewRequest(http.MethodGet, "/v1/content/books", nil)
+	reqOther.Header.Set("Authorization", "Bearer "+otherToken)
+	recOther := httptest.NewRecorder()
+	router.ServeHTTP(recOther, reqOther)
+	var otherCatalog struct {
+		Books []domain.ContentBook `json:"books"`
+	}
+	_ = json.Unmarshal(recOther.Body.Bytes(), &otherCatalog)
+	if len(otherCatalog.Books) != 0 {
+		t.Fatalf("other user must not see owner's private book, got %+v", otherCatalog.Books)
+	}
+
+	reqOtherBook := httptest.NewRequest(http.MethodGet, "/v1/content/books/owner_private", nil)
+	reqOtherBook.Header.Set("Authorization", "Bearer "+otherToken)
+	recOtherBook := httptest.NewRecorder()
+	router.ServeHTTP(recOtherBook, reqOtherBook)
+	if recOtherBook.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-owner on private book, got %d", recOtherBook.Code)
+	}
+
+	reqOwner := httptest.NewRequest(http.MethodGet, "/v1/content/books", nil)
+	reqOwner.Header.Set("Authorization", "Bearer "+ownerToken)
+	recOwner := httptest.NewRecorder()
+	router.ServeHTTP(recOwner, reqOwner)
+	var ownerCatalog struct {
+		Books []domain.ContentBook `json:"books"`
+	}
+	_ = json.Unmarshal(recOwner.Body.Bytes(), &ownerCatalog)
+	if len(ownerCatalog.Books) != 1 || ownerCatalog.Books[0].Slug != "owner_private" {
+		t.Fatalf("owner expected 1 private book, got %+v", ownerCatalog.Books)
+	}
+
+	reqItems := httptest.NewRequest(http.MethodGet, "/v1/content/books/owner_private/items?since_version=1", nil)
+	reqItems.Header.Set("Authorization", "Bearer "+ownerToken)
+	recItems := httptest.NewRecorder()
+	router.ServeHTTP(recItems, reqItems)
+	if recItems.Code != http.StatusOK {
+		t.Fatalf("owner diff items status = %d", recItems.Code)
+	}
+	var page domain.ContentItemsPage
+	_ = json.Unmarshal(recItems.Body.Bytes(), &page)
+	if len(page.Items) != 1 || page.Items[0].ItemKey != "key-1" {
+		t.Fatalf("expected item_key=key-1, got %+v", page.Items)
+	}
+	if len(page.Removed) != 1 || page.Removed[0] != "key-deleted" {
+		t.Fatalf("expected removed=[key-deleted], got %+v", page.Removed)
 	}
 }

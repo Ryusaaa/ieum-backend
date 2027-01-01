@@ -92,7 +92,7 @@ func (s *PostgresStore) FindUserByEmail(ctx context.Context, email string) (User
 	var u UserRecord
 	err := s.pool.QueryRow(
 		ctx,
-		`SELECT id, email, password_hash FROM users WHERE email = $1`,
+		`SELECT id, email, COALESCE(password_hash, '') FROM users WHERE email = $1`,
 		email,
 	).Scan(&u.ID, &u.Email, &u.PasswordHash)
 	if errors.Is(err, pgx.ErrNoRows) {

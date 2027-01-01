@@ -11,12 +11,21 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const contentBookSelectColumns = `id, slug, source_checksum, title, kind, level, visibility, version, item_count, needs_review_count, payload_bytes, updated_at`
+const contentBookSelectColumns = `id, slug, source_checksum, title, kind, level, visibility, COALESCE(owner_id::text, ''), rights_basis, version, item_count, needs_review_count, payload_bytes, updated_at`
 
 type contentBookSummary struct {
 	itemCount        int
 	needsReviewCount int
 	payloadBytes     int64
+}
+
+type existingItemMeta struct {
+	contentHash string
+	position    int
+	chapter     string
+	status      string
+	version     int
+	deleted     bool
 }
 
 func (s *PostgresStore) UpsertContentBook(
@@ -48,11 +57,14 @@ func (s *PostgresStore) UpsertContentBook(
 	if book.Visibility == "" {
 		book.Visibility = domain.VisibilityPrivate
 	}
+	if book.RightsBasis == "" {
+		book.RightsBasis = domain.RightsBasisPersonalUse
+	}
 
 	var saved domain.ContentBook
-	var priorVersions map[string]int
+	var priorItems map[string]existingItemMeta
 	if found {
-		priorVersions, err = loadExistingItemVersions(ctx, tx, existing.ID)
+		priorItems, err = loadExistingItemMeta(ctx, tx, existing.ID)
 		if err != nil {
 			return domain.ContentBook{}, err
 		}
@@ -60,7 +72,11 @@ func (s *PostgresStore) UpsertContentBook(
 		if err != nil {
 			return domain.ContentBook{}, err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM content_items WHERE book_id = $1`, existing.ID); err != nil {
+		if _, err := tx.Exec(
+			ctx,
+			`UPDATE content_items SET position = position + 1000000 WHERE book_id = $1 AND deleted_at IS NULL`,
+			existing.ID,
+		); err != nil {
 			return domain.ContentBook{}, err
 		}
 	} else {
@@ -70,7 +86,7 @@ func (s *PostgresStore) UpsertContentBook(
 		}
 	}
 
-	if err := insertContentItems(ctx, tx, saved.ID, saved.Version, priorVersions, items); err != nil {
+	if err := upsertContentItems(ctx, tx, saved.ID, saved.Version, priorItems, items); err != nil {
 		return domain.ContentBook{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -81,13 +97,22 @@ func (s *PostgresStore) UpsertContentBook(
 
 func (s *PostgresStore) ListAccessibleContentBooks(
 	ctx context.Context,
-	includePrivate bool,
+	userID string,
+	includeAllPrivate bool,
 ) ([]domain.ContentBook, error) {
-	query := `SELECT ` + contentBookSelectColumns + ` FROM content_books ORDER BY slug ASC`
-	if !includePrivate {
-		query = `SELECT ` + contentBookSelectColumns + ` FROM content_books WHERE visibility = 'public' ORDER BY slug ASC`
+	var rows pgx.Rows
+	var err error
+	if includeAllPrivate {
+		rows, err = s.pool.Query(ctx, `SELECT `+contentBookSelectColumns+` FROM content_books ORDER BY slug ASC`)
+	} else if strings.TrimSpace(userID) != "" {
+		rows, err = s.pool.Query(
+			ctx,
+			`SELECT `+contentBookSelectColumns+` FROM content_books WHERE visibility = 'public' OR owner_id::text = $1 ORDER BY slug ASC`,
+			userID,
+		)
+	} else {
+		rows, err = s.pool.Query(ctx, `SELECT `+contentBookSelectColumns+` FROM content_books WHERE visibility = 'public' ORDER BY slug ASC`)
 	}
-	rows, err := s.pool.Query(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -145,6 +170,7 @@ func (s *PostgresStore) ListContentItemsPage(
 		err := rows.Scan(
 			&item.ID,
 			&item.BookID,
+			&item.ItemKey,
 			&item.Chapter,
 			&item.Position,
 			&item.Type,
@@ -169,6 +195,33 @@ func (s *PostgresStore) ListContentItemsPage(
 	return items, hasMore, nil
 }
 
+func (s *PostgresStore) ListRemovedItemKeys(
+	ctx context.Context,
+	bookID string,
+	sinceVersion int,
+) ([]string, error) {
+	rows, err := s.pool.Query(
+		ctx,
+		`SELECT item_key FROM content_items WHERE book_id = $1 AND deleted_at IS NOT NULL AND version > $2 ORDER BY item_key ASC`,
+		bookID,
+		sinceVersion,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	removed := make([]string, 0)
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		removed = append(removed, key)
+	}
+	return removed, rows.Err()
+}
+
 func buildContentItemsPageQuery(
 	bookID string,
 	afterPosition int,
@@ -178,7 +231,7 @@ func buildContentItemsPageQuery(
 	chapter string,
 ) (string, []any) {
 	var b strings.Builder
-	b.WriteString(`SELECT id, book_id, chapter, position, type, payload, content_hash, status, version FROM content_items WHERE book_id = $1 AND status = 'ok' AND position > $2`)
+	b.WriteString(`SELECT id, book_id, item_key, chapter, position, type, payload, content_hash, status, version FROM content_items WHERE book_id = $1 AND deleted_at IS NULL AND status = 'ok' AND position > $2`)
 	args := []any{bookID, afterPosition}
 	argIdx := 3
 	if sinceVersion > 0 {
@@ -221,14 +274,14 @@ func lockContentBookBySlug(
 	return book, true, nil
 }
 
-func loadExistingItemVersions(
+func loadExistingItemMeta(
 	ctx context.Context,
 	tx pgx.Tx,
 	bookID string,
-) (map[string]int, error) {
+) (map[string]existingItemMeta, error) {
 	rows, err := tx.Query(
 		ctx,
-		`SELECT content_hash, version FROM content_items WHERE book_id = $1 AND status = 'ok'`,
+		`SELECT item_key, content_hash, position, chapter, status, version, deleted_at IS NOT NULL FROM content_items WHERE book_id = $1`,
 		bookID,
 	)
 	if err != nil {
@@ -236,16 +289,32 @@ func loadExistingItemVersions(
 	}
 	defer rows.Close()
 
-	versions := make(map[string]int)
+	meta := make(map[string]existingItemMeta)
 	for rows.Next() {
-		var hash string
-		var version int
-		if err := rows.Scan(&hash, &version); err != nil {
+		var key string
+		var entry existingItemMeta
+		if err := rows.Scan(
+			&key,
+			&entry.contentHash,
+			&entry.position,
+			&entry.chapter,
+			&entry.status,
+			&entry.version,
+			&entry.deleted,
+		); err != nil {
 			return nil, err
 		}
-		versions[hash] = version
+		meta[key] = entry
 	}
-	return versions, rows.Err()
+	return meta, rows.Err()
+}
+
+func nullableUUID(raw string) any {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	return trimmed
 }
 
 func insertContentBookRecord(
@@ -264,8 +333,8 @@ func insertContentBookRecord(
 	row := tx.QueryRow(
 		ctx,
 		`INSERT INTO content_books (
-			id, slug, source_checksum, title, kind, level, visibility, version, item_count, needs_review_count, payload_bytes
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8, $9, $10)
+			id, slug, source_checksum, title, kind, level, visibility, owner_id, rights_basis, version, item_count, needs_review_count, payload_bytes
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1, $10, $11, $12)
 		RETURNING `+contentBookSelectColumns,
 		bookID,
 		book.Slug,
@@ -274,6 +343,8 @@ func insertContentBookRecord(
 		book.Kind,
 		book.Level,
 		book.Visibility,
+		nullableUUID(book.OwnerID),
+		book.RightsBasis,
 		book.ItemCount,
 		book.NeedsReviewCount,
 		book.PayloadBytes,
@@ -296,10 +367,12 @@ func updateContentBookRecord(
 		     kind = $4,
 		     level = $5,
 		     visibility = $6,
-		     version = $7,
-		     item_count = $8,
-		     needs_review_count = $9,
-		     payload_bytes = $10,
+		     owner_id = $7,
+		     rights_basis = $8,
+		     version = $9,
+		     item_count = $10,
+		     needs_review_count = $11,
+		     payload_bytes = $12,
 		     updated_at = NOW()
 		 WHERE id = $1
 		 RETURNING `+contentBookSelectColumns,
@@ -309,6 +382,8 @@ func updateContentBookRecord(
 		book.Kind,
 		book.Level,
 		book.Visibility,
+		nullableUUID(book.OwnerID),
+		book.RightsBasis,
 		newVersion,
 		book.ItemCount,
 		book.NeedsReviewCount,
@@ -317,14 +392,15 @@ func updateContentBookRecord(
 	return scanContentBook(row)
 }
 
-func insertContentItems(
+func upsertContentItems(
 	ctx context.Context,
 	tx pgx.Tx,
 	bookID string,
 	bookVersion int,
-	priorVersions map[string]int,
+	priorItems map[string]existingItemMeta,
 	items []domain.ContentItem,
 ) error {
+	activeKeys := make([]string, 0, len(items))
 	for _, item := range items {
 		itemID := item.ID
 		if itemID == "" {
@@ -334,19 +410,37 @@ func insertContentItems(
 				return err
 			}
 		}
+		itemKey := strings.TrimSpace(item.ItemKey)
+		if itemKey == "" {
+			itemKey = itemID
+		}
+		activeKeys = append(activeKeys, itemKey)
 		itemVersion := bookVersion
-		if item.Status == domain.ItemStatusOK {
-			if prev, ok := priorVersions[item.ContentHash]; ok {
-				itemVersion = prev
-			}
+		if prev, ok := priorItems[itemKey]; ok &&
+			!prev.deleted &&
+			prev.contentHash == item.ContentHash &&
+			prev.position == item.Position &&
+			prev.chapter == item.Chapter &&
+			prev.status == item.Status {
+			itemVersion = prev.version
 		}
 		_, err := tx.Exec(
 			ctx,
 			`INSERT INTO content_items (
-				id, book_id, chapter, position, type, payload, content_hash, status, version
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+				id, book_id, item_key, chapter, position, type, payload, content_hash, status, version, deleted_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL)
+			ON CONFLICT (book_id, item_key) DO UPDATE SET
+				chapter = EXCLUDED.chapter,
+				position = EXCLUDED.position,
+				type = EXCLUDED.type,
+				payload = EXCLUDED.payload,
+				content_hash = EXCLUDED.content_hash,
+				status = EXCLUDED.status,
+				version = EXCLUDED.version,
+				deleted_at = NULL`,
 			itemID,
 			bookID,
+			itemKey,
 			item.Chapter,
 			item.Position,
 			item.Type,
@@ -359,7 +453,23 @@ func insertContentItems(
 			return err
 		}
 	}
-	return nil
+	if len(activeKeys) == 0 {
+		_, err := tx.Exec(
+			ctx,
+			`UPDATE content_items SET deleted_at = NOW(), version = $2 WHERE book_id = $1 AND deleted_at IS NULL`,
+			bookID,
+			bookVersion,
+		)
+		return err
+	}
+	_, err := tx.Exec(
+		ctx,
+		`UPDATE content_items SET deleted_at = NOW(), version = $2 WHERE book_id = $1 AND deleted_at IS NULL AND NOT (item_key = ANY($3))`,
+		bookID,
+		bookVersion,
+		activeKeys,
+	)
+	return err
 }
 
 func summarizeContentItems(items []domain.ContentItem) contentBookSummary {
@@ -389,6 +499,8 @@ func scanContentBook(row contentBookScanner) (domain.ContentBook, error) {
 		&book.Kind,
 		&book.Level,
 		&book.Visibility,
+		&book.OwnerID,
+		&book.RightsBasis,
 		&book.Version,
 		&book.ItemCount,
 		&book.NeedsReviewCount,

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/Ryusaaa/ieum-backend/internal/repository"
 	"github.com/Ryusaaa/ieum-backend/internal/service"
@@ -26,12 +28,25 @@ type refreshRequest struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
+type googleLoginRequest struct {
+	IDToken string `json:"id_token"`
+}
+
+type googleLinkRequest struct {
+	IDToken  string `json:"id_token"`
+	Password string `json:"password"`
+}
+
 type AuthHandler struct {
-	auth *service.AuthService
+	auth    *service.AuthService
+	limiter *contentRateLimiter
 }
 
 func NewAuthHandler(authService *service.AuthService) *AuthHandler {
-	return &AuthHandler{auth: authService}
+	return &AuthHandler{
+		auth:    authService,
+		limiter: newContentRateLimiter(20, time.Now),
+	}
 }
 
 func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
@@ -97,4 +112,67 @@ func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *AuthHandler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
+	if !h.allowClient(w, r) {
+		return
+	}
+	var req googleLoginRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.IDToken) == "" {
+		writeError(w, http.StatusBadRequest, "id_token is required")
+		return
+	}
+	res, err := h.auth.LoginWithGoogle(r.Context(), req.IDToken)
+	if err != nil {
+		writeGoogleAuthError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *AuthHandler) GoogleLink(w http.ResponseWriter, r *http.Request) {
+	if !h.allowClient(w, r) {
+		return
+	}
+	var req googleLinkRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil ||
+		strings.TrimSpace(req.IDToken) == "" ||
+		req.Password == "" {
+		writeError(w, http.StatusBadRequest, "id_token and password are required")
+		return
+	}
+	res, err := h.auth.LinkGoogleAccount(r.Context(), req.IDToken, req.Password)
+	if err != nil {
+		writeGoogleAuthError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *AuthHandler) allowClient(w http.ResponseWriter, r *http.Request) bool {
+	if h.limiter == nil {
+		return true
+	}
+	key := strings.TrimSpace(r.RemoteAddr)
+	if key == "" {
+		key = "default"
+	}
+	if h.limiter.Allow(key) {
+		return true
+	}
+	w.Header().Set("Retry-After", "60")
+	writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+	return false
+}
+
+func writeGoogleAuthError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, service.ErrGoogleNotConfigured):
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+	case errors.Is(err, service.ErrGoogleLinkRequired):
+		writeError(w, http.StatusConflict, err.Error())
+	default:
+		writeError(w, http.StatusUnauthorized, err.Error())
+	}
 }

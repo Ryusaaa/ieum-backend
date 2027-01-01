@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
+	"github.com/Ryusaaa/ieum-backend/internal/auth"
 	"github.com/Ryusaaa/ieum-backend/internal/config"
 	"github.com/Ryusaaa/ieum-backend/internal/database"
 	"github.com/Ryusaaa/ieum-backend/internal/domain"
@@ -46,6 +48,9 @@ func run() error {
 
 	store := repository.NewPostgresStore(pool)
 	authService := service.NewAuthService(store, cfg.JWTSecret, cfg.AccessTTL, cfg.RefreshTTL)
+	if googleClientID := strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")); googleClientID != "" {
+		authService.EnableGoogleAuth(auth.NewJWKSGoogleVerifier(googleClientID), store)
+	}
 	profileService := service.NewProfileService(store)
 	srsService := service.NewSRSService(store, domain.SM2Scheduler{})
 	var tutorProvider tutor.Provider = tutor.FakeProvider{}
@@ -56,17 +61,22 @@ func run() error {
 			os.Getenv("AI_MODEL"),
 		)
 	}
+	tutorRouter := tutor.NewEnvRouter(tutorProvider)
+	tutorQuota := tutor.NewQuotaTracker(tutor.LoadQuotaConfigFromEnv())
 	socialHub := httpapi.NewSocialHub()
+	importHandler := httpapi.NewImportHandler(store, cfg.ContentAllowedUserIDs, cfg.ContentRateLimitPerMin)
+	defer importHandler.Close()
 	router := httpapi.NewRouterWithDeps(httpapi.RouterDeps{
 		Pinger:         pool,
 		AuthHandler:    httpapi.NewAuthHandler(authService),
 		ProfileHandler: httpapi.NewProfileHandler(profileService),
 		SRSHandler:     httpapi.NewSRSHandler(srsService),
 		TopikHandler:   httpapi.NewTopikHandler(store),
-		TutorHandler:   httpapi.NewTutorHandlerWithSandbox(tutorProvider, store),
+		TutorHandler:   httpapi.NewTutorHandlerWithRouter(tutorRouter, store, tutorQuota),
 		StatsHandler:   httpapi.NewStatsHandler(store),
 		SocialHandler:  httpapi.NewSocialHandlerWithHub(store, socialHub, cfg.JWTSecret),
 		ContentHandler: httpapi.NewContentHandler(store, cfg.ContentAllowedUserIDs, cfg.ContentRateLimitPerMin),
+		ImportHandler:  importHandler,
 		JWTSecret:      cfg.JWTSecret,
 	})
 

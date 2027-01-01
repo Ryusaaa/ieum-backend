@@ -61,13 +61,21 @@ func openIsolatedContentStore(t *testing.T) *PostgresStore {
 
 func applyContentMigrationUp(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	t.Helper()
-	raw, err := fs.ReadFile(migrations.Files, "00008_content_books_and_items.sql")
+	raw8, err := fs.ReadFile(migrations.Files, "00008_content_books_and_items.sql")
 	if err != nil {
 		t.Fatalf("read migration 00008: %v", err)
 	}
-	upSQL := strings.Split(string(raw), "-- +goose Down")[0]
-	if _, err := pool.Exec(ctx, upSQL); err != nil {
+	upSQL8 := strings.Split(string(raw8), "-- +goose Down")[0]
+	if _, err := pool.Exec(ctx, upSQL8); err != nil {
 		t.Fatalf("apply migration 00008: %v", err)
+	}
+	raw9, err := fs.ReadFile(migrations.Files, "00009_content_ownership_and_import_jobs.sql")
+	if err != nil {
+		t.Fatalf("read migration 00009: %v", err)
+	}
+	upSQL9 := strings.Split(string(raw9), "-- +goose Down")[0]
+	if _, err := pool.Exec(ctx, upSQL9); err != nil {
+		t.Fatalf("apply migration 00009: %v", err)
 	}
 }
 
@@ -168,7 +176,7 @@ func TestContentRepositoryUpsertAccessAndPagination(t *testing.T) {
 		t.Fatalf("upsert public book: %v", err)
 	}
 
-	publicOnly, err := store.ListAccessibleContentBooks(ctx, false)
+	publicOnly, err := store.ListAccessibleContentBooks(ctx, "", false)
 	if err != nil {
 		t.Fatalf("list public books: %v", err)
 	}
@@ -176,7 +184,7 @@ func TestContentRepositoryUpsertAccessAndPagination(t *testing.T) {
 		t.Fatalf("expected only public book, got %+v", publicOnly)
 	}
 
-	allBooks, err := store.ListAccessibleContentBooks(ctx, true)
+	allBooks, err := store.ListAccessibleContentBooks(ctx, "", true)
 	if err != nil {
 		t.Fatalf("list all books: %v", err)
 	}

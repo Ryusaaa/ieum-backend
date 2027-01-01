@@ -14,10 +14,11 @@ import (
 )
 
 const (
-	defaultAgnesBaseURL = "https://apihub.agnes-ai.com/v1"
-	defaultAgnesModel   = "agnes-3.0-flash"
-	agnesRequestTimeout = 60 * time.Second
-	maxHistoryTurns     = 6
+	defaultAgnesBaseURL  = "https://apihub.agnes-ai.com/v1"
+	defaultAgnesModel    = "agnes-3.0-flash"
+	agnesRequestTimeout  = 60 * time.Second
+	maxHistoryTurns      = 6
+	maxCustomPromptRunes = 280
 )
 
 var (
@@ -67,6 +68,10 @@ func (c SandboxConfig) Normalized() SandboxConfig {
 		out.CorrectionLevel = "detailed"
 	}
 	out.CustomPrompt = strings.TrimSpace(out.CustomPrompt)
+	runes := []rune(out.CustomPrompt)
+	if len(runes) > maxCustomPromptRunes {
+		out.CustomPrompt = strings.TrimSpace(string(runes[:maxCustomPromptRunes]))
+	}
 	return out
 }
 
